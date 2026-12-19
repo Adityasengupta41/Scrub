@@ -1,6 +1,6 @@
 # ytrag
 
-Paste a YouTube tutorial URL, ask a question in English, Hindi, Bengali or Hinglish, and get a 2–4 sentence summary, a timestamp, and the video playing from that moment. If the video does not cover the question, say so. The summary always uses the language and script of the question: "Binary search ka matlab kya hai?" gets an answer in the same Roman-letter Hinglish, never in Devanagari.
+Paste a YouTube tutorial URL, ask a question in English, Hindi, Bengali, Hinglish or Banglish (Bengali in Roman letters), and get a 2–4 sentence summary, a timestamp, and the video playing from that moment. If the video does not cover the question, say so. The summary always uses the language and script of the question: "Binary search ka matlab kya hai?" gets an answer in the same Roman-letter Hinglish, never in Devanagari. "Binary search mane ki?" gets Roman-letter Banglish.
 
 ## Rules that never bend
 

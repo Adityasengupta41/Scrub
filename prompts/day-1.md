@@ -173,4 +173,4 @@ Index three videos you know well: one English, one Hindi or Hinglish, and one lo
 
 - 30 questions the videos answer. Find the seconds yourself by watching.
 - 10 they do not. Make these close to the topic, since unrelated ones are too easy.
-- Mix the four languages. Word questions as you would ask a friend, not by copying the lecturer's sentence.
+- Mix the five styles: `en`, `hi`, `bn`, `hinglish`, `banglish`. Word questions as you would ask a friend, not by copying the lecturer's sentence.

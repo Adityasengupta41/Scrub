@@ -77,8 +77,9 @@ Prompt rules for the LLM:
 | Binary search ka matlab kya hai? | `hinglish` | Hindi in English letters: "Binary search ek searching technique hai jo sorted array ko baar baar half mein divide karti hai." |
 | बाइनरी सर्च का मतलब क्या है? | `hi` | Hindi in Devanagari |
 | বাইনারি সার্চ মানে কী? | `bn` | Bengali in Bengali script |
+| Binary search mane ki? | `banglish` | Bengali in English letters: "Binary search holo ekta searching technique ja sorted array ke bar bar half e bhag kore." |
 
-- For `hinglish`, never use a Devanagari letter, **even though the captions are often in Devanagari**. State this rule in the prompt and include the example above.
+- For `hinglish` and `banglish`, use Roman letters only, **even though the captions are often in Devanagari or Bengali script**. State this rule in the prompt and include the matching example above.
 - List the fewest lines that directly support the summary.
 
 Lines are sent as `[L412] text`. **No times appear anywhere in the prompt.** Put the fixed instructions first and the transcript last, since Groq does not count cached prompt tokens against the limit. Trim the context to 3,500 tokens by dropping the lowest-ranked chunk.
@@ -87,13 +88,19 @@ After the reply, code does the following:
 
 1. Resolves the moment. If it is `None`, the result is "not covered".
 2. Removes any clock-style text (`\b\d{1,2}:\d{2}(:\d{2})?\b`) from the summary and logs a warning.
-3. Checks the script. A `hinglish` or `en` summary containing Devanagari or Bengali letters is wrong, and so is a `hi` or `bn` summary with none of its own letters. Retry once, naming the mistake. This is the only case where a question may use a second LLM call. If the retry is also wrong, keep the answer and log a warning.
+3. Checks the script. A `hinglish`, `banglish` or `en` summary containing Devanagari or Bengali letters is wrong, and so is a `hi` or `bn` summary with none of its own letters. Retry once, naming the mistake. This is the only case where a question may use a second LLM call. If the retry is also wrong, keep the answer and log a warning.
 
-**`detect_language` in `text.py`**, code only: Bengali letters mean `bn`; Devanagari means `hi`; otherwise Latin text with common Hindi words (`kya`, `kaise`, `kyun`, `hai`, `ka`, `ki`, `ke`, `matlab`, `mein`, `hota`, `karta`, `samjhao` and similar) means `hinglish`; otherwise `en`. Do not include words that are also English, such as "to" or "the".
+**`detect_language` in `text.py`**, code only. Bengali letters mean `bn`. Devanagari means `hi`. For Latin letters, count the question's words in each list:
 
-Keep the four "Not covered in this video" messages as fixed strings in code.
+- Hinglish only: `kya`, `kaise`, `kyun`, `hai`, `hain`, `ka`, `ke`, `matlab`, `mein`, `hota`, `karta`, `karte`, `samjhao`, `batao`, `kab`, `nahi` and similar.
+- Banglish only: `mane`, `keno`, `kivabe`, `kibhabe`, `kothay`, `hoy`, `kore`, `korbo`, `bolo`, `bujhiye`, `jonno`, `ekta`, `kokhon`, `dorkar` and similar.
+- Used in both: `ki`.
 
-**Tests:** invalid, empty, scattered and duplicate line numbers; a video longer than an hour; a test that builds the prompt and fails if it contains any clock-style time or a `start`/`end` value; language detection with 10 examples per language, including "Binary search ka matlab kya hai?" as `hinglish`; a Hinglish question over Devanagari captions gives a summary with no Devanagari letters; the script check retries once and no more.
+More Banglish words than Hinglish words means `banglish`. Otherwise any Hinglish word, or `ki` by itself, means `hinglish`. Otherwise `en`. Leave out words that are also English or technical, such as "to", "the", "me" and "eta".
+
+Keep the five "Not covered in this video" messages as fixed strings in code.
+
+**Tests:** invalid, empty, scattered and duplicate line numbers; a video longer than an hour; a test that builds the prompt and fails if it contains any clock-style time or a `start`/`end` value; language detection with 10 examples per language, including "Binary search ka matlab kya hai?" as `hinglish` and "Binary search mane ki?" as `banglish`; a Hinglish or Banglish question over Devanagari captions gives a summary in Roman letters only; the script check retries once and no more.
 
 **Self-review:** check all of this step's code and tell me what you found.
 
@@ -111,7 +118,7 @@ Lookup order:
 
 1. **Exact:** same question after lowercasing, trimming, and removing punctuation and extra spaces.
 2. **Similar:** nearest cached question with cosine similarity at or above `CACHE_THRESHOLD`, starting at 0.92.
-3. **Guard:** reject a similar match if the two questions differ in a number, or if one contains a word from a contrast group the other lacks. Examples: best/worst/average, min/max, first/last, left/right, before/after, push/pop, not/nahi, time/space, what/why/how with their Hindi, Bengali and Hinglish forms. "Best case of binary search" and "worst case of binary search" look almost identical to an embedding model but need different answers.
+3. **Guard:** reject a similar match if the two questions differ in a number, or if one contains a word from a contrast group the other lacks. Examples: best/worst/average, min/max, first/last, left/right, before/after, push/pop, not/nahi, time/space, what/why/how with their Hindi, Bengali, Hinglish and Banglish forms. "Best case of binary search" and "worst case of binary search" look almost identical to an embedding model but need different answers.
 
 Store the summary, `covered` and the evidence line numbers. Recalculate the timestamp from the line numbers on every hit, so the rule in `CLAUDE.md` holds for cached answers too. Cache "not covered" results. Never cache errors or results where `reranked_by` is not `jina`.
 
@@ -183,7 +190,7 @@ An answer looks like this:
 | Timestamp accuracy | Covered questions where `moment.start` is inside the gold range, or within 15 seconds of it |
 | Correct refusals | Uncovered questions answered with "not covered" |
 | Wrong refusals | Covered questions answered with "not covered" |
-| Language match | Summary is in the language **and script** of the question, reported separately for Hinglish |
+| Language match | Summary is in the language **and script** of the question, reported separately for Hinglish and Banglish |
 | p50 and p95 latency | Full pipeline, excluding waits for the rate limit |
 
 Groq limits shape this script. All 40 questions can use about 140,000 of the day's 200,000 tokens and take 20 minutes or more:

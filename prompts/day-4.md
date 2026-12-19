@@ -93,7 +93,7 @@ What is already fixed, whatever the design:
 ## Step 4.4: CI, README and final check
 
 1. **CI.** `.github/workflows/ci.yml`: on every push, run `uv sync --frozen`, `uv run ruff check .` and `uv run pytest -q`. It needs no API keys, because tests use fakes.
-2. **README.** In this order: one-sentence description, live link, screenshot, what makes it different (code-made timestamps, honest refusals, four languages), the flow diagram in Mermaid, **both evaluation tables**, how to run it locally, known limits. Every number must come from `evals/results/`. Include how many questions each was measured on.
+2. **README.** In this order: one-sentence description, live link, screenshot, what makes it different (code-made timestamps, honest refusals, five language styles), the flow diagram in Mermaid, **both evaluation tables**, how to run it locally, known limits. Every number must come from `evals/results/`. Include how many questions each was measured on.
 3. **Known limits,** stated plainly: new videos may need a pasted transcript on the live site; the first visit after 15 quiet minutes takes about a minute; about 100 uncached answers a day; videos without captions are not supported.
 4. **Fresh copy test.** Clone the repository into a new folder, follow the README word for word, and fix anything that does not work.
 5. Run through the live site once on a phone.
