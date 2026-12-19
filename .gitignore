@@ -1,0 +1,24 @@
+# Secrets
+.env
+
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+
+# Local data
+qdrant_data/
+evals/.cache/
+
+# Personal Claude Code settings
+.claude/settings.local.json
