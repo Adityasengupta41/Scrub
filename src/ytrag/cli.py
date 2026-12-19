@@ -1,6 +1,8 @@
-"""Terminal commands: `ytrag doctor`."""
+"""Terminal commands: `ytrag doctor` and `ytrag transcript <url>`."""
 
 import argparse
+import io
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
@@ -12,6 +14,7 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 
 from ytrag.clients import TIMEOUT_S, CloudflareEmbedder, JinaReranker, ProviderError
 from ytrag.config import ConfigError, Settings, load_settings
+from ytrag.transcript import TranscriptError, fetch_lines, fetch_video_info, parse_video_id
 
 Status = Literal["OK", "FAIL", "SKIPPED"]
 
@@ -105,9 +108,42 @@ def doctor() -> int:
     return 1 if any(result.status == "FAIL" for result in results) else 0
 
 
+def clock(seconds: float) -> str:
+    whole = int(seconds)
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def transcript(url: str) -> int:
+    try:
+        video_id = parse_video_id(url)
+        captions = fetch_lines(video_id)
+    except TranscriptError as exc:
+        print(f"Error: {exc}")
+        return 1
+    with httpx.Client() as http:
+        info = fetch_video_info(video_id, http)
+    kind = "automatic" if captions.is_generated else "human"
+    print(f"Title:    {info.title}")
+    print(f"Channel:  {info.channel or 'unknown'}")
+    print(f"Language: {captions.language_code} ({kind} captions)")
+    print(f"Lines:    {len(captions.lines)}")
+    for line in captions.lines[:5]:
+        print(f"[L{line.idx}] {clock(line.start)}-{clock(line.end)}  {line.text}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    # Piped or redirected output on Windows defaults to cp1252, which cannot print Hindi or Bengali.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(prog="ytrag")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="make one tiny real call to each provider")
-    parser.parse_args(argv)
+    show = commands.add_parser("transcript", help="fetch a video's captions and show the start")
+    show.add_argument("url", help="YouTube link or 11-character video ID")
+    args = parser.parse_args(argv)
+    if args.command == "transcript":
+        return transcript(args.url)
     return doctor()

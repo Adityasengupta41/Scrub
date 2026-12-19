@@ -1,6 +1,6 @@
 # ytrag
 
-Paste a YouTube tutorial URL, ask a question in English, Hindi, Bengali or Hinglish, and get a 2–4 sentence summary, a timestamp, and the video playing from that moment. If the video does not cover the question, say so.
+Paste a YouTube tutorial URL, ask a question in English, Hindi, Bengali or Hinglish, and get a 2–4 sentence summary, a timestamp, and the video playing from that moment. If the video does not cover the question, say so. The summary always uses the language and script of the question: "Binary search ka matlab kya hai?" gets an answer in the same Roman-letter Hinglish, never in Devanagari.
 
 ## Rules that never bend
 
@@ -61,7 +61,7 @@ No torch, transformers or sentence-transformers: the live server has 512 MB of R
 
 ## Limits to design around
 
-Groq free plan: 10 requests/minute, 100 requests/day, 8,000 tokens/minute, 200,000 tokens/day. One question uses at most one LLM call, with under 3,500 input tokens. Tests never call a real API.
+Groq free plan: 10 requests/minute, 100 requests/day, 8,000 tokens/minute, 200,000 tokens/day. One question uses at most one LLM call, with under 3,500 input tokens. The only exception is one retry when the summary comes back in the wrong script. Tests never call a real API.
 
 ## Code style
 
