@@ -4,7 +4,7 @@ Follow `CLAUDE.md`. Do only the step I name, then stop at its checkpoint. After 
 
 Result of the day: a table that shows how much each part of retrieval helps, measured on my golden set. No step today calls Groq, so you can run the evaluation as often as needed.
 
-Before Step 2.1, check that `evals/golden.jsonl` exists and every `video_id` in it is indexed. If not, stop and tell me.
+Before Step 2.1, check that `evals/golden.jsonl` exists, that every `video_id` in it is indexed, and that every question with `"covered": true` has a `gold_start` and `gold_end`. If not, stop and tell me which are missing. Never fill in times yourself.
 
 ---
 
@@ -63,7 +63,7 @@ In `clients.py`, a `Reranker` with `rerank(question, texts) -> list[float]`, one
 
 `evals/run_retrieval.py` runs the covered golden questions through four setups: `dense`, `sparse`, `hybrid`, `hybrid + rerank`.
 
-A chunk is correct if it overlaps `gold_start`–`gold_end`.
+A chunk is correct if it overlaps `gold_start`–`gold_end`, or any extra range in `gold_extra` (a list of `[start, end]` pairs, for topics the lecturer explains more than once).
 
 | Metric | Meaning |
 |---|---|
@@ -75,6 +75,7 @@ A chunk is correct if it overlaps `gold_start`–`gold_end`.
 - Cache embedding and reranker replies in `evals/.cache/`, so a second run costs no quota. Leave cached calls out of the latency numbers.
 - Write `evals/results/retrieval.json` and `retrieval.md`, with the date, model names and question count.
 - List every question that `hybrid + rerank` misses at Hit@5, with what it returned instead.
+- The times were set by a model reading the captions (`labelled_by`). State in the report how many questions have `"human_checked": true`, and never describe the set as human-labelled unless they all do.
 - Put the metric functions in `evals/metrics.py` and unit-test them on small hand-worked cases.
 
 Report the numbers as they are. If reranking makes something worse, say so. With 30 questions, one question is about 3 points, so do not describe a gap of one or two questions as an improvement.

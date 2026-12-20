@@ -187,7 +187,7 @@ An answer looks like this:
 
 | Metric | Meaning |
 |---|---|
-| Timestamp accuracy | Covered questions where `moment.start` is inside the gold range, or within 15 seconds of it |
+| Timestamp accuracy | Covered questions where `moment.start` is inside the gold range or a `gold_extra` range, or within 15 seconds of one |
 | Correct refusals | Uncovered questions answered with "not covered" |
 | Wrong refusals | Covered questions answered with "not covered" |
 | Language match | Summary is in the language **and script** of the question, reported separately for Hinglish and Banglish |
