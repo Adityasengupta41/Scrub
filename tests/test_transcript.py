@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import httpx
@@ -9,13 +9,16 @@ from ytrag.cli import clock
 from ytrag.models import Line, VideoInfo
 from ytrag.transcript import (
     InvalidUrl,
+    LanguageNotAvailable,
     NoCaptions,
+    TrackList,
     TranscriptBlocked,
     TranscriptError,
     UnreadableUpload,
     VideoUnavailable,
     fetch_lines,
     fetch_video_info,
+    original_audio_language,
     parse_uploaded,
     parse_video_id,
 )
@@ -50,11 +53,16 @@ class FakeTranscript:
 class FakeApi:
     transcripts: list[FakeTranscript] = field(default_factory=list)
     error: Exception | None = None
+    original_language: str | None = None
 
-    def list(self, video_id: str) -> Iterable[FakeTranscript]:
+    def list_tracks(self, video_id: str) -> TrackList:
         if self.error is not None:
             raise self.error
-        return self.transcripts
+        return TrackList(tuple(self.transcripts), self.original_language)
+
+
+def auto_tracks(*codes: str) -> list[FakeTranscript]:
+    return [FakeTranscript(code, True, snippets((f"{code} text", 0.0, 1.0))) for code in codes]
 
 
 def snippets(*rows: tuple[str, float, float]) -> list[FakeSnippet]:
@@ -230,6 +238,147 @@ def test_language_preference_does_not_override_spoken_language() -> None:
         ]
     )
     assert fetch_lines(VID, api).lines[0].text == "বাংলা"
+
+
+def test_dubbed_video_uses_the_default_audio_track_language() -> None:
+    # YouTube lists one automatic track per dub, alphabetically: ar would come first.
+    api = FakeApi(auto_tracks("ar", "en", "hi"), original_language="hi")
+    captions = fetch_lines(VID, api)
+    assert captions.language_code == "hi"
+    assert captions.lines[0].text == "hi text"
+    assert captions.language_guessed is False
+
+
+def test_default_audio_track_with_region_matches_base_language() -> None:
+    api = FakeApi(auto_tracks("ar", "en", "hi"), original_language="en-US")
+    assert fetch_lines(VID, api).language_code == "en"
+
+
+def test_dubbed_video_prefers_human_track_in_original_language() -> None:
+    tracks = [*auto_tracks("ar", "bn"), FakeTranscript("bn", False, snippets(("human", 0, 1)))]
+    api = FakeApi(tracks, original_language="bn")
+    captions = fetch_lines(VID, api)
+    assert captions.lines[0].text == "human"
+    assert captions.is_generated is False
+
+
+@pytest.mark.parametrize(
+    ("codes", "original", "chosen"),
+    [
+        (["ar", "en", "hi"], None, "en"),
+        (["ar", "bn", "hi"], None, "hi"),
+        (["ar", "de", "bn"], None, "bn"),
+        (["ar", "de"], None, "ar"),
+        # An original that has no track at all cannot be used either.
+        (["ar", "en", "hi"], "ja", "en"),
+    ],
+)
+def test_several_automatic_languages_without_audio_data_are_a_guess(
+    codes: list[str], original: str | None, chosen: str
+) -> None:
+    captions = fetch_lines(VID, FakeApi(auto_tracks(*codes), original_language=original))
+    assert captions.language_code == chosen
+    assert captions.language_guessed is True
+
+
+def test_one_automatic_language_is_not_a_guess_even_with_other_human_tracks() -> None:
+    tracks = [FakeTranscript("en", False, snippets(("subs", 0, 1))), *auto_tracks("hi")]
+    captions = fetch_lines(VID, FakeApi(tracks))
+    assert captions.language_code == "hi"
+    assert captions.language_guessed is False
+
+
+def test_several_human_languages_alone_are_a_guess_but_one_is_not() -> None:
+    def human(*codes: str) -> FakeApi:
+        return FakeApi([FakeTranscript(c, False, snippets((c, 0, 1))) for c in codes])
+
+    assert fetch_lines(VID, human("fr", "en")).language_guessed is True
+    assert fetch_lines(VID, human("ja")).language_guessed is False
+
+
+def test_requested_language_overrides_the_original() -> None:
+    api = FakeApi(auto_tracks("ar", "en-US", "hi"), original_language="hi")
+    captions = fetch_lines(VID, api, language="en")
+    assert captions.language_code == "en-US"
+    assert captions.language_guessed is False
+
+
+def test_requested_language_missing_lists_available_languages() -> None:
+    api = FakeApi(auto_tracks("ar", "en", "hi-IN"))
+    with pytest.raises(LanguageNotAvailable) as caught:
+        fetch_lines(VID, api, language="bn")
+    assert str(caught.value) == "No captions in 'bn'. Available languages: ar, en, hi."
+
+
+def test_original_audio_language_reads_the_live_shape() -> None:
+    # Shape of the live reply for Vq4w8JAWjtE: the default index points into audioTracks.
+    renderer = {
+        "captionTracks": [],
+        "audioTracks": [
+            {"captionTrackIndices": [3, 0, 1], "audioTrackId": "ar.10"},
+            {"captionTrackIndices": [3, 0, 1], "audioTrackId": "en-US.4"},
+            {"captionTrackIndices": [3, 0, 1], "audioTrackId": "hi.10"},
+        ],
+        "defaultAudioTrackIndex": 1,
+    }
+    assert original_audio_language(renderer) == "en-US"
+
+
+def audio(*track_ids: object, default: object = None) -> dict:
+    tracks = [{"audioTrackId": i} if isinstance(i, str) else i for i in track_ids]
+    renderer: dict = {"audioTracks": tracks}
+    if default is not None:
+        renderer["defaultAudioTrackIndex"] = default
+    return renderer
+
+
+def test_the_one_dot_4_track_beats_the_default_index() -> None:
+    assert original_audio_language(audio("ar.10", "en-US.10", "hi.4", default=1)) == "hi"
+
+
+def test_dot_4_track_is_used_without_a_default_index() -> None:
+    assert original_audio_language(audio("ar.10", "bn.4")) == "bn"
+
+
+@pytest.mark.parametrize(
+    ("renderer", "expected"),
+    [
+        # No ".4" track: the default index decides.
+        (audio("ar.10", "en-US.10", "hi.10", default=2), "hi"),
+        # Several ".4" tracks: the ending tells nothing, so the default index decides.
+        (audio("en.4", "hi.4", "ar.10", default=1), "hi"),
+        (audio("en.4", "hi.4", default=0), "en"),
+        # A ".4" track with no language before the dot is no help either.
+        (audio(".4", "ar.10", "hi.10", default=2), "hi"),
+        # Malformed IDs are skipped when looking for ".4".
+        (audio({}, "bn.4", {"audioTrackId": 4}, "x", default=0), "bn"),
+    ],
+)
+def test_without_exactly_one_usable_dot_4_track_the_default_index_decides(
+    renderer: dict, expected: str
+) -> None:
+    assert original_audio_language(renderer) == expected
+
+
+@pytest.mark.parametrize(
+    "renderer",
+    [
+        {},
+        {"audioTracks": None, "defaultAudioTrackIndex": 0},
+        audio("en.10"),
+        audio("en.4", "hi.4"),
+        audio("en.10", default=1),
+        audio("en.10", default=-1),
+        audio("en.10", default="0"),
+        audio({}, default=0),
+        audio("en.10", "en.10", {"audioTrackId": None}, default=2),
+        audio(["en.4"], default=0),
+        audio("", default=0),
+        audio(".10", default=0),
+    ],
+)
+def test_original_audio_language_is_none_when_missing_or_malformed(renderer: dict) -> None:
+    assert original_audio_language(renderer) is None
 
 
 def test_no_tracks_raises_no_captions() -> None:

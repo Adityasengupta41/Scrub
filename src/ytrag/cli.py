@@ -1,8 +1,9 @@
-"""Terminal commands: `ytrag doctor` and `ytrag transcript <url>`."""
+"""Terminal commands: `ytrag doctor`, `ytrag transcript <url>` and `ytrag add <url>`."""
 
 import argparse
 import io
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
@@ -14,6 +15,8 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 
 from ytrag.clients import TIMEOUT_S, CloudflareEmbedder, JinaReranker, ProviderError
 from ytrag.config import ConfigError, Settings, load_settings
+from ytrag.ingest import ingest
+from ytrag.store import ChunkStore, StoreError, open_client
 from ytrag.transcript import TranscriptError, fetch_lines, fetch_video_info, parse_video_id
 
 Status = Literal["OK", "FAIL", "SKIPPED"]
@@ -115,22 +118,70 @@ def clock(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
-def transcript(url: str) -> int:
+def print_language(language: str | None, caption_type: str | None, guessed: bool) -> None:
+    print(f"Language: {language or 'unknown'} ({caption_type or 'unknown'} captions)")
+    if guessed:
+        print(
+            "Warning:  the spoken language could not be told for sure, so it is a guess. "
+            "Use --lang to choose another."
+        )
+
+
+def transcript(url: str, language: str | None) -> int:
     try:
         video_id = parse_video_id(url)
-        captions = fetch_lines(video_id)
+        captions = fetch_lines(video_id, language=language)
     except TranscriptError as exc:
         print(f"Error: {exc}")
         return 1
     with httpx.Client() as http:
         info = fetch_video_info(video_id, http)
-    kind = "automatic" if captions.is_generated else "human"
     print(f"Title:    {info.title}")
     print(f"Channel:  {info.channel or 'unknown'}")
-    print(f"Language: {captions.language_code} ({kind} captions)")
+    caption_type = "automatic" if captions.is_generated else "human"
+    print_language(captions.language_code, caption_type, captions.language_guessed)
     print(f"Lines:    {len(captions.lines)}")
     for line in captions.lines[:5]:
         print(f"[L{line.idx}] {clock(line.start)}-{clock(line.end)}  {line.text}")
+    return 0
+
+
+def add(url: str, language: str | None) -> int:
+    started = time.perf_counter()
+    try:
+        settings = load_settings()
+        embedder_keys = (
+            settings.require("cloudflare_account_id"),
+            settings.require("cloudflare_api_token"),
+        )
+        client = open_client(settings)
+    except (ConfigError, StoreError) as exc:
+        print(f"Error: {exc}")
+        return 1
+    try:
+        with httpx.Client(timeout=TIMEOUT_S) as http:
+            embedder = CloudflareEmbedder(*embedder_keys, settings.embed_model, http)
+            result = ingest(
+                url,
+                store=ChunkStore(client),
+                embedder=embedder,
+                http=http,
+                language=language,
+                on_progress=lambda stage: print(f"  {stage}"),
+            )
+    except (TranscriptError, ProviderError) as exc:
+        print(f"Error: {exc}")
+        return 1
+    except (UnexpectedResponse, ResponseHandlingException) as exc:
+        print(f"Error: Qdrant {type(exc).__name__}: {exc}")
+        return 1
+    finally:
+        client.close()
+    print(f"Title:    {result.title}")
+    print_language(result.language, result.caption_type, result.language_guessed)
+    state = "already indexed" if result.already_indexed else "indexed"
+    print(f"{result.video_id}: {result.chunk_count} chunks, {state}")
+    print(f"Took {time.perf_counter() - started:.2f} s")
     return 0
 
 
@@ -142,8 +193,15 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="make one tiny real call to each provider")
     show = commands.add_parser("transcript", help="fetch a video's captions and show the start")
-    show.add_argument("url", help="YouTube link or 11-character video ID")
+    index = commands.add_parser("add", help="fetch, chunk, embed and store a video")
+    for command in (show, index):
+        command.add_argument("url", help="YouTube link or 11-character video ID")
+        command.add_argument(
+            "--lang", help="caption language code, such as en, hi or bn (default: spoken language)"
+        )
     args = parser.parse_args(argv)
     if args.command == "transcript":
-        return transcript(args.url)
+        return transcript(args.url, args.lang)
+    if args.command == "add":
+        return add(args.url, args.lang)
     return doctor()

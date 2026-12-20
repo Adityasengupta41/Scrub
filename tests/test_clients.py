@@ -103,6 +103,68 @@ def test_non_json_reply_becomes_provider_error() -> None:
         embedder(handler).embed(["a"])
 
 
+def vectors_for(request: httpx.Request) -> httpx.Response:
+    texts = json.loads(request.content)["text"]
+    return httpx.Response(200, json={"result": {"data": [[0.5] * EMBED_DIM for _ in texts]}})
+
+
+def test_embed_sends_batches_of_32_in_order() -> None:
+    sizes: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sizes.append(len(json.loads(request.content)["text"]))
+        return vectors_for(request)
+
+    vectors = embedder(handler).embed([f"t{i}" for i in range(70)])
+    assert sizes == [32, 32, 6]
+    assert len(vectors) == 70
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_embed_retries_rate_limits_and_server_errors_with_growing_waits(status: int) -> None:
+    replies = iter([status, status, status])
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        failure = next(replies, None)
+        return httpx.Response(failure) if failure else vectors_for(request)
+
+    client = CloudflareEmbedder(ACCOUNT, TOKEN, "m", make_http(handler), sleep=waits.append)
+    assert len(client.embed(["a"])) == 1
+    assert len(waits) == 3
+    assert waits == sorted(waits) and waits[0] < waits[-1]
+
+
+def test_embed_gives_up_after_three_retries() -> None:
+    calls: list[int] = []
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(429)
+
+    client = CloudflareEmbedder(ACCOUNT, TOKEN, "m", make_http(handler), sleep=waits.append)
+    with pytest.raises(ProviderError, match="429"):
+        client.embed(["a"])
+    assert len(calls) == 4
+    assert len(waits) == 3
+
+
+def test_embed_does_not_retry_client_errors() -> None:
+    calls: list[int] = []
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(400)
+
+    client = CloudflareEmbedder(ACCOUNT, TOKEN, "m", make_http(handler), sleep=waits.append)
+    with pytest.raises(ProviderError, match="400"):
+        client.embed(["a"])
+    assert calls == [1]
+    assert waits == []
+
+
 def test_rerank_sends_expected_body_and_returns_pairs() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == "https://api.jina.ai/v1/rerank"

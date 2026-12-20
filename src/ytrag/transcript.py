@@ -3,10 +3,12 @@
 import html
 import re
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import requests
 from youtube_transcript_api import (
     AgeRestricted,
     CouldNotRetrieveTranscript,
@@ -15,9 +17,9 @@ from youtube_transcript_api import (
     RequestBlocked,
     TranscriptsDisabled,
     VideoUnplayable,
-    YouTubeTranscriptApi,
 )
 from youtube_transcript_api import VideoUnavailable as YouTubeVideoUnavailable
+from youtube_transcript_api._transcripts import TranscriptList, TranscriptListFetcher
 
 from ytrag.models import Captions, Line, VideoInfo
 
@@ -68,6 +70,10 @@ class UnreadableUpload(TranscriptError):
     pass
 
 
+class LanguageNotAvailable(TranscriptError):
+    pass
+
+
 class Snippet(Protocol):
     text: str
     start: float
@@ -81,8 +87,71 @@ class TranscriptHandle(Protocol):
     def fetch(self) -> Iterable[Snippet]: ...
 
 
+@dataclass(frozen=True)
+class TrackList:
+    transcripts: tuple[TranscriptHandle, ...]
+    original_language: str | None  # language of YouTube's default audio track, if listed
+
+
+@dataclass(frozen=True)
+class Choice:
+    transcript: TranscriptHandle
+    language_guessed: bool
+
+
 class TranscriptLister(Protocol):
-    def list(self, video_id: str) -> Iterable[TranscriptHandle]: ...
+    def list_tracks(self, video_id: str) -> TrackList: ...
+
+
+def _audio_track_id(track: object) -> str | None:
+    track_id = track.get("audioTrackId") if isinstance(track, dict) else None
+    return track_id if isinstance(track_id, str) else None
+
+
+def _language_of(track_id: str | None) -> str | None:
+    """The language before the dot, such as "en-US" in "en-US.4", or None if there is none."""
+    if track_id is None:
+        return None
+    return track_id.split(".")[0] or None
+
+
+def original_audio_language(captions_json: dict) -> str | None:
+    """Language of the video's original audio track, or None if it cannot be told.
+
+    The ".4" and ".10" endings are observed, not documented by YouTube: in Vq4w8JAWjtE the
+    original was "en-US.4" and every dub "xx.10". So exactly one ".4" track wins; otherwise
+    defaultAudioTrackIndex, which points into audioTracks, whose order changes per request.
+    """
+    tracks = captions_json.get("audioTracks")
+    if not isinstance(tracks, list):
+        return None
+    track_ids = [_audio_track_id(track) for track in tracks]
+    originals = [i for i in track_ids if i is not None and i.endswith(".4")]
+    if len(originals) == 1 and (language := _language_of(originals[0])):
+        return language
+    index = captions_json.get("defaultAudioTrackIndex")
+    if not isinstance(index, int) or not 0 <= index < len(tracks):
+        return None
+    return _language_of(track_ids[index])
+
+
+class _AudioAwareFetcher(TranscriptListFetcher):
+    """The library's fetcher, also keeping the audio track data its TranscriptList drops."""
+
+    def fetch_tracks(self, video_id: str) -> TrackList:
+        captions_json = self._fetch_captions_json(video_id)
+        transcripts = TranscriptList.build(self._http_client, video_id, captions_json)
+        return TrackList(tuple(transcripts), original_audio_language(captions_json))
+
+
+class YouTubeTracks:
+    def __init__(self) -> None:
+        session = requests.Session()
+        session.headers.update({"Accept-Language": "en-US"})  # as YouTubeTranscriptApi does
+        self._fetcher = _AudioAwareFetcher(session, proxy_config=None)
+
+    def list_tracks(self, video_id: str) -> TrackList:
+        return self._fetcher.fetch_tracks(video_id)
 
 
 def parse_video_id(url: str) -> str:
@@ -125,41 +194,73 @@ def _build_lines(raw: Sequence[RawLine]) -> tuple[Line, ...]:
     return tuple(lines)
 
 
-def _base_language(code: str) -> str:
+def base_language(code: str) -> str:
     return code.split("-")[0].lower()
 
 
-def _preference(code: str) -> int:
-    base = _base_language(code)
-    return (
-        PREFERRED_LANGUAGES.index(base) if base in PREFERRED_LANGUAGES else len(PREFERRED_LANGUAGES)
-    )
+def _preference(language: str) -> int:
+    if language in PREFERRED_LANGUAGES:
+        return PREFERRED_LANGUAGES.index(language)
+    return len(PREFERRED_LANGUAGES)
 
 
-def choose_transcript(transcripts: Iterable[TranscriptHandle]) -> TranscriptHandle:
-    """Prefer the spoken language over other languages, then human captions over automatic.
+def _languages(transcripts: Iterable[TranscriptHandle]) -> list[str]:
+    """Base language codes in listed order, without repeats."""
+    return list(dict.fromkeys(base_language(t.language_code) for t in transcripts))
 
-    YouTube only generates captions in the language that is spoken, so an automatic track
-    tells us the original language. Human tracks in other languages are translations.
-    Without an automatic track, human tracks are taken in PREFERRED_LANGUAGES order.
+
+def _spoken_language(
+    available: Sequence[TranscriptHandle], original_language: str | None
+) -> tuple[str, bool]:
+    """The video's spoken language, and whether it is a guess.
+
+    YouTube generates automatic captions in the spoken language, but a dubbed video has one
+    automatic track per dub, so several automatic languages need the default audio track.
+    """
+    generated = [t for t in available if t.is_generated]
+    candidates = _languages(generated or available)
+    if len(candidates) == 1:
+        return candidates[0], False
+    if original_language and base_language(original_language) in _languages(available):
+        return base_language(original_language), False
+    # min() keeps the first listed language among equally preferred ones.
+    return min(candidates, key=_preference), True
+
+
+def choose_transcript(
+    transcripts: Iterable[TranscriptHandle],
+    original_language: str | None = None,
+    requested_language: str | None = None,
+) -> Choice:
+    """Pick a track in the requested or spoken language, human captions before automatic.
+
     Ties keep the order YouTube listed the tracks in.
     """
     available = list(transcripts)
     if not available:
         raise NoCaptions("This video has no captions.")
-    generated = [t for t in available if t.is_generated]
-    if not generated:
-        return min(available, key=lambda t: _preference(t.language_code))
-    original = _base_language(generated[0].language_code)
-    return min(
-        available, key=lambda t: (_base_language(t.language_code) != original, t.is_generated)
-    )
+    if requested_language:
+        language, guessed = base_language(requested_language), False
+    else:
+        language, guessed = _spoken_language(available, original_language)
+    matching = [t for t in available if base_language(t.language_code) == language]
+    if not matching:
+        listed = ", ".join(_languages(available))
+        raise LanguageNotAvailable(
+            f"No captions in '{requested_language}'. Available languages: {listed}."
+        )
+    return Choice(min(matching, key=lambda t: t.is_generated), guessed)
 
 
-def fetch_lines(video_id: str, api: TranscriptLister | None = None) -> Captions:
-    source = api if api is not None else YouTubeTranscriptApi()
+def fetch_lines(
+    video_id: str, api: TranscriptLister | None = None, language: str | None = None
+) -> Captions:
+    """Captions in `language` if given, otherwise in the video's spoken language."""
+    source = api if api is not None else YouTubeTracks()
     try:
-        chosen = choose_transcript(source.list(video_id))
+        tracks = source.list_tracks(video_id)
+        choice = choose_transcript(tracks.transcripts, tracks.original_language, language)
+        chosen = choice.transcript
         snippets = list(chosen.fetch())
     except RequestBlocked as exc:  # IpBlocked is a subclass
         raise TranscriptBlocked(
@@ -179,7 +280,10 @@ def fetch_lines(video_id: str, api: TranscriptLister | None = None) -> Captions:
     if not lines:
         raise NoCaptions("This video's captions are empty.")
     return Captions(
-        language_code=chosen.language_code, is_generated=chosen.is_generated, lines=lines
+        language_code=chosen.language_code,
+        is_generated=chosen.is_generated,
+        language_guessed=choice.language_guessed,
+        lines=lines,
     )
 
 

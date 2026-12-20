@@ -1,0 +1,135 @@
+"""Turn a YouTube URL into an indexed video: fetch, chunk, embed, store."""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+import httpx
+
+from ytrag.chunking import chunk_lines
+from ytrag.models import Line
+from ytrag.store import ChunkStore, Source, StoredVideo
+from ytrag.text import sparse_vector
+from ytrag.transcript import (
+    NoCaptions,
+    TranscriptLister,
+    base_language,
+    fetch_lines,
+    fetch_video_info,
+    parse_video_id,
+)
+
+# Raise this when chunking, embedding or payload changes, so old videos are indexed again.
+INDEX_VERSION = 2
+
+Stage = Literal["fetching", "chunking", "embedding", "storing", "ready"]
+
+
+class Embedder(Protocol):
+    def embed(self, texts: list[str]) -> list[list[float]]: ...
+
+
+@dataclass(frozen=True)
+class IngestResult:
+    video_id: str
+    title: str
+    language: str | None
+    caption_type: str | None
+    chunk_count: int
+    already_indexed: bool
+    language_guessed: bool
+
+
+def _ignore_progress(stage: Stage) -> None:
+    pass
+
+
+def _is_current(stored: StoredVideo, language: str | None) -> bool:
+    """Stored with this INDEX_VERSION and, if a language is asked for, in that language."""
+    if stored.index_version != INDEX_VERSION:
+        return False
+    if language is None:
+        return True
+    return stored.language is not None and base_language(stored.language) == base_language(language)
+
+
+def _source(
+    video_id: str,
+    lines: Sequence[Line] | None,
+    language: str | None,
+    transcript_api: TranscriptLister | None,
+    http: httpx.Client,
+) -> tuple[Source, Sequence[Line], bool]:
+    """Captions and video details, and whether the spoken language was guessed."""
+    if lines is not None:
+        if not lines:
+            raise NoCaptions("There are no caption lines to index.")
+        source = Source(fetch_video_info(video_id, http), language, "uploaded")
+        return source, lines, False
+    captions = fetch_lines(video_id, transcript_api, language)
+    caption_type = "automatic" if captions.is_generated else "human"
+    source = Source(fetch_video_info(video_id, http), captions.language_code, caption_type)
+    return source, captions.lines, captions.language_guessed
+
+
+def ingest(
+    url: str,
+    lines: Sequence[Line] | None = None,
+    *,
+    store: ChunkStore,
+    embedder: Embedder,
+    http: httpx.Client,
+    language: str | None = None,
+    transcript_api: TranscriptLister | None = None,
+    on_progress: Callable[[Stage], None] = _ignore_progress,
+) -> IngestResult:
+    """Index a video. `lines` are pasted or uploaded captions, used instead of fetching them.
+
+    `language` picks the caption track; for uploaded lines it records their language.
+    """
+    video_id = parse_video_id(url)
+    store.ensure_collection()
+    stored = store.stored_video(video_id)
+    if stored is not None and _is_current(stored, language):
+        on_progress("ready")
+        return IngestResult(
+            video_id,
+            stored.title,
+            stored.language,
+            stored.caption_type,
+            store.count(video_id),
+            already_indexed=True,
+            language_guessed=False,  # warned about when it was indexed
+        )
+
+    on_progress("fetching")
+    source, lines, guessed = _source(video_id, lines, language, transcript_api, http)
+
+    on_progress("chunking")
+    chunks = chunk_lines(lines)
+
+    on_progress("embedding")
+    dense = embedder.embed([f"{source.video.title}\n{chunk.text}" for chunk in chunks])
+    sparse = [sparse_vector(chunk.text) for chunk in chunks]
+
+    on_progress("storing")
+    stored_ok = False
+    try:
+        # Chunks from an older index_version may outnumber the new ones; clear them all first.
+        store.delete_video(video_id)
+        store.add_chunks(source, chunks, dense, sparse, INDEX_VERSION)
+        stored_ok = True
+    finally:
+        if not stored_ok:
+            store.delete_video(video_id)
+
+    on_progress("ready")
+    return IngestResult(
+        video_id,
+        source.video.title,
+        source.language,
+        source.caption_type,
+        len(chunks),
+        already_indexed=False,
+        language_guessed=guessed,
+    )
