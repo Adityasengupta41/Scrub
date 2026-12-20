@@ -44,8 +44,8 @@ def check_cloudflare(settings: Settings, http: httpx.Client) -> str:
 
 def check_jina(settings: Settings, http: httpx.Client) -> str:
     reranker = JinaReranker(settings.require("jina_api_key"), settings.rerank_model, http)
-    ranked = reranker.rerank("ping", ["pong", "ping pong"], top_n=2)
-    return f"{len(ranked)} results from {settings.rerank_model}"
+    scores = reranker.rerank("ping", ["pong", "ping pong"])
+    return f"{len(scores)} results from {settings.rerank_model}"
 
 
 def check_groq(settings: Settings, http: httpx.Client) -> str:

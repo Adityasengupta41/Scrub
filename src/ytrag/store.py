@@ -1,4 +1,4 @@
-"""Every Qdrant call: the chunk collection, writing a video's chunks, and removing them."""
+"""Every Qdrant call: the chunk collection, and writing, searching and removing chunks."""
 
 import uuid
 from collections.abc import Sequence
@@ -87,7 +87,7 @@ class StoredVideo:
 
 @dataclass(frozen=True)
 class Hit:
-    """One chunk returned by a search, with the score of the search that found it."""
+    """One chunk returned by a search, with the score of the last step that ranked it."""
 
     video_id: str
     chunk_idx: int

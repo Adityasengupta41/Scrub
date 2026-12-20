@@ -4,7 +4,13 @@ from collections.abc import Callable
 import httpx
 import pytest
 
-from ytrag.clients import EMBED_DIM, CloudflareEmbedder, JinaReranker, ProviderError
+from ytrag.clients import (
+    EMBED_DIM,
+    CloudflareEmbedder,
+    CloudflareReranker,
+    JinaReranker,
+    ProviderError,
+)
 
 ACCOUNT = "acct-123"
 TOKEN = "cf-token-xyz"
@@ -165,41 +171,97 @@ def test_embed_does_not_retry_client_errors() -> None:
     assert waits == []
 
 
-def test_rerank_sends_expected_body_and_returns_pairs() -> None:
+def test_jina_sends_expected_body_and_maps_shuffled_scores_back_by_index() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == "https://api.jina.ai/v1/rerank"
         assert request.headers["Authorization"] == f"Bearer {JINA_KEY}"
         assert json.loads(request.content) == {
             "model": "jina-reranker-v3.5",
             "query": "q",
-            "documents": ["x", "y"],
-            "top_n": 2,
+            "documents": ["x", "y", "z"],
+            "top_n": 3,
             "return_documents": False,
         }
-        results = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        results = [
+            {"index": 2, "relevance_score": 0.9},
+            {"index": 0, "relevance_score": 0.5},
+            {"index": 1, "relevance_score": 0.1},
+        ]
         return httpx.Response(200, json={"results": results})
 
-    assert reranker(handler).rerank("q", ["x", "y"], top_n=2) == [(1, 0.9), (0, 0.1)]
+    assert reranker(handler).rerank("q", ["x", "y", "z"]) == [0.5, 0.1, 0.9]
 
 
-def test_rerank_empty_documents_makes_no_call() -> None:
-    assert reranker(never_called).rerank("q", [], top_n=3) == []
+def test_jina_empty_texts_makes_no_call() -> None:
+    assert reranker(never_called).rerank("q", []) == []
 
 
-def test_rerank_rejects_out_of_range_index() -> None:
+@pytest.mark.parametrize(
+    "results",
+    [
+        [{"index": 5, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}],
+        [{"index": 0, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}],
+        [{"index": 0, "relevance_score": "high"}, {"index": 1, "relevance_score": 0.1}],
+        [{"index": 0, "relevance_score": True}, {"index": 1, "relevance_score": 0.1}],
+        [{"index": 0, "relevance_score": 0.9}, {"index": True, "relevance_score": 0.1}],
+    ],
+    ids=["out-of-range", "duplicate", "string-score", "bool-score", "bool-index"],
+)
+def test_jina_rejects_bad_results(results: list[dict]) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"results": [{"index": 5, "relevance_score": 0.9}]})
+        return httpx.Response(200, json={"results": results})
 
     with pytest.raises(ProviderError, match="valid index"):
-        reranker(handler).rerank("q", ["x"], top_n=1)
+        reranker(handler).rerank("q", ["x", "y"])
 
 
-def test_rerank_error_detail_is_reported_without_key() -> None:
+def test_jina_rejects_a_missing_score() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"results": [{"index": 1, "relevance_score": 0.9}]})
+
+    with pytest.raises(ProviderError, match="expected 2 scores, got 1"):
+        reranker(handler).rerank("q", ["x", "y"])
+
+
+def test_jina_error_detail_is_reported_without_key() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(422, json={"detail": "model not found"})
 
     with pytest.raises(ProviderError) as caught:
-        reranker(handler).rerank("q", ["x"], top_n=1)
-    assert "422" in str(caught.value)
+        reranker(handler).rerank("q", ["x"])
+    assert caught.value.status_code == 422
     assert "model not found" in str(caught.value)
     assert JINA_KEY not in str(caught.value)
+
+
+def cloudflare_reranker(handler: Callable[[httpx.Request], httpx.Response]) -> CloudflareReranker:
+    return CloudflareReranker(ACCOUNT, TOKEN, "@cf/baai/bge-reranker-base", make_http(handler))
+
+
+def test_cloudflare_sends_contexts_and_maps_shuffled_scores_back_by_id() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == (
+            f"/client/v4/accounts/{ACCOUNT}/ai/run/@cf/baai/bge-reranker-base"
+        )
+        assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+        assert json.loads(request.content) == {
+            "query": "q",
+            "contexts": [{"text": "x"}, {"text": "y"}, {"text": "z"}],
+        }
+        # The shape seen in a real reply: sorted best first, with an id per context.
+        response = [{"id": 1, "score": 0.98}, {"id": 0, "score": 3.7e-05}, {"id": 2, "score": 0.2}]
+        return httpx.Response(200, json={"result": {"response": response}, "success": True})
+
+    assert cloudflare_reranker(handler).rerank("q", ["x", "y", "z"]) == [3.7e-05, 0.98, 0.2]
+
+
+def test_cloudflare_empty_texts_makes_no_call() -> None:
+    assert cloudflare_reranker(never_called).rerank("q", []) == []
+
+
+def test_cloudflare_rejects_reply_without_response_list() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"result": {"data": []}})
+
+    with pytest.raises(ProviderError, match="Cloudflare: reply has no results list"):
+        cloudflare_reranker(handler).rerank("q", ["x"])

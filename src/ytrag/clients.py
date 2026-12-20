@@ -1,7 +1,9 @@
 """Wrappers around the Cloudflare Workers AI and Jina HTTP APIs."""
 
+import math
 import time
 from collections.abc import Callable
+from typing import Protocol
 
 import httpx
 
@@ -106,33 +108,70 @@ class CloudflareEmbedder:
             raise ProviderError("Cloudflare: vector contains a non-number") from None
 
 
+class Reranker(Protocol):
+    def rerank(self, question: str, texts: list[str]) -> list[float]:
+        """One relevance score per text, in the order the texts were given."""
+        ...
+
+
+def _scores_in_order(
+    provider: str, results: object, count: int, index_key: str, score_key: str
+) -> list[float]:
+    """Put scores from a reply sorted best first back into input order, by each item's index."""
+    if not isinstance(results, list):
+        raise ProviderError(f"{provider}: reply has no results list")
+    scores: dict[int, float] = {}
+    for item in results:
+        index = item.get(index_key) if isinstance(item, dict) else None
+        score = item.get(score_key) if isinstance(item, dict) else None
+        # bool is a subclass of int in Python, so True would pass as index 1 or score 1.0.
+        valid_index = (
+            isinstance(index, int)
+            and not isinstance(index, bool)
+            and 0 <= index < count
+            and index not in scores
+        )
+        valid_score = isinstance(score, int | float) and not isinstance(score, bool)
+        if not valid_index or not valid_score or not math.isfinite(score):
+            raise ProviderError(f"{provider}: result without a valid {index_key} and {score_key}")
+        scores[index] = float(score)
+    if len(scores) != count:
+        raise ProviderError(f"{provider}: expected {count} scores, got {len(scores)}")
+    return [scores[i] for i in range(count)]
+
+
 class JinaReranker:
     def __init__(self, api_key: str, model: str, http: httpx.Client) -> None:
         self._key = api_key
         self._model = model
         self._http = http
 
-    def rerank(self, query: str, documents: list[str], top_n: int) -> list[tuple[int, float]]:
-        """Return (document index, relevance score) pairs, best first."""
-        if not documents:
+    def rerank(self, question: str, texts: list[str]) -> list[float]:
+        if not texts:
             return []
         body = {
             "model": self._model,
-            "query": query,
-            "documents": documents,
-            "top_n": top_n,
+            "query": question,
+            "documents": texts,
+            "top_n": len(texts),
             "return_documents": False,
         }
         reply = _post_json(self._http, "Jina", JINA_RERANK_URL, self._key, body)
         results = reply.get("results")
-        if not isinstance(results, list):
-            raise ProviderError("Jina: reply has no results list")
-        ranked = []
-        for item in results:
-            index = item.get("index") if isinstance(item, dict) else None
-            score = item.get("relevance_score") if isinstance(item, dict) else None
-            valid_index = isinstance(index, int) and 0 <= index < len(documents)
-            if not valid_index or not isinstance(score, int | float):
-                raise ProviderError("Jina: result without a valid index and relevance_score")
-            ranked.append((index, float(score)))
-        return ranked
+        return _scores_in_order("Jina", results, len(texts), "index", "relevance_score")
+
+
+class CloudflareReranker:
+    def __init__(self, account_id: str, api_token: str, model: str, http: httpx.Client) -> None:
+        self._url = CLOUDFLARE_RUN_URL.format(account_id=account_id, model=model)
+        self._token = api_token
+        self._http = http
+
+    def rerank(self, question: str, texts: list[str]) -> list[float]:
+        if not texts:
+            return []
+        body = {"query": question, "contexts": [{"text": text} for text in texts]}
+        reply = _post_json(self._http, "Cloudflare", self._url, self._token, body)
+        result = reply.get("result")
+        response = result.get("response") if isinstance(result, dict) else None
+        return _scores_in_order("Cloudflare", response, len(texts), "id", "score")
