@@ -1,4 +1,4 @@
-"""Terminal commands: `ytrag doctor`, `ytrag transcript <url>` and `ytrag add <url>`."""
+"""Terminal commands: `ytrag doctor`, `transcript <url>`, `add <url>` and `search <url> <q>`."""
 
 import argparse
 import io
@@ -16,6 +16,8 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 from ytrag.clients import TIMEOUT_S, CloudflareEmbedder, JinaReranker, ProviderError
 from ytrag.config import ConfigError, Settings, load_settings
 from ytrag.ingest import ingest
+from ytrag.retrieval import SEARCH_MODES, EmptyQuestion, SearchMode
+from ytrag.retrieval import search as run_search
 from ytrag.store import ChunkStore, StoreError, open_client
 from ytrag.transcript import TranscriptError, fetch_lines, fetch_video_info, parse_video_id
 
@@ -185,6 +187,43 @@ def add(url: str, language: str | None) -> int:
     return 0
 
 
+def search(url: str, question: str, mode: SearchMode) -> int:
+    try:
+        video_id = parse_video_id(url)
+        settings = load_settings()
+        embedder_keys = (
+            settings.require("cloudflare_account_id"),
+            settings.require("cloudflare_api_token"),
+        )
+        client = open_client(settings)
+    except (TranscriptError, ConfigError, StoreError) as exc:
+        print(f"Error: {exc}")
+        return 1
+    try:
+        store = ChunkStore(client)
+        store.ensure_collection()
+        if store.stored_video(video_id) is None:
+            print(f"Error: {video_id} is not indexed. Run: ytrag add {video_id}")
+            return 1
+        with httpx.Client(timeout=TIMEOUT_S) as http:
+            embedder = CloudflareEmbedder(*embedder_keys, settings.embed_model, http)
+            result = run_search(video_id, question, mode, store=store, embedder=embedder)
+    except (EmptyQuestion, ProviderError) as exc:
+        print(f"Error: {exc}")
+        return 1
+    except (UnexpectedResponse, ResponseHandlingException) as exc:
+        print(f"Error: Qdrant {type(exc).__name__}: {exc}")
+        return 1
+    finally:
+        client.close()
+    if not result.hits:
+        print("No matching chunks.")
+    for rank, hit in enumerate(result.hits, start=1):
+        span = f"{clock(hit.start)}-{clock(hit.end)}"
+        print(f"{rank:>2}  {hit.score:.4f}  {span:<15}  {hit.text[:80]}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # Piped or redirected output on Windows defaults to cp1252, which cannot print Hindi or Bengali.
     if isinstance(sys.stdout, io.TextIOWrapper):
@@ -199,9 +238,15 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument(
             "--lang", help="caption language code, such as en, hi or bn (default: spoken language)"
         )
+    find = commands.add_parser("search", help="show the chunks of a video that match a question")
+    find.add_argument("url", help="YouTube link or 11-character video ID of an indexed video")
+    find.add_argument("question")
+    find.add_argument("--mode", choices=SEARCH_MODES, default="hybrid")
     args = parser.parse_args(argv)
     if args.command == "transcript":
         return transcript(args.url, args.lang)
     if args.command == "add":
         return add(args.url, args.lang)
+    if args.command == "search":
+        return search(args.url, args.question, args.mode)
     return doctor()

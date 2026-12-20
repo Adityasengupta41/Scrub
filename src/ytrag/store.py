@@ -11,10 +11,14 @@ from qdrant_client.models import (
     FieldCondition,
     Filter,
     FilterSelector,
+    Fusion,
+    FusionQuery,
     MatchValue,
     Modifier,
     PayloadSchemaType,
     PointStruct,
+    Prefetch,
+    ScoredPoint,
     SparseVector,
     SparseVectorParams,
     VectorParams,
@@ -79,6 +83,36 @@ class StoredVideo:
     title: str
     language: str | None
     caption_type: str | None
+
+
+@dataclass(frozen=True)
+class Hit:
+    """One chunk returned by a search, with the score of the search that found it."""
+
+    video_id: str
+    chunk_idx: int
+    start: float
+    end: float
+    text: str
+    score: float
+
+
+def _hit(point: ScoredPoint) -> Hit:
+    # Every field is written by _payload; a missing one is a broken index, so fail loudly
+    # instead of inventing a time.
+    payload = point.payload or {}
+    return Hit(
+        video_id=str(payload["video_id"]),
+        chunk_idx=int(payload["chunk_idx"]),
+        start=float(payload["start"]),
+        end=float(payload["end"]),
+        text=str(payload["text"]),
+        score=point.score,
+    )
+
+
+def _sparse_query(indices: list[int]) -> SparseVector:
+    return SparseVector(indices=indices, values=[1.0] * len(indices))
 
 
 def _payload(source: Source, chunk: Chunk, index_version: int) -> dict[str, object]:
@@ -168,3 +202,47 @@ class ChunkStore:
         ]
         for i in range(0, len(points), UPSERT_BATCH):
             self._client.upsert(COLLECTION, points=points[i : i + UPSERT_BATCH])
+
+    def search_dense(self, video_id: str, dense: list[float], limit: int) -> list[Hit]:
+        response = self._client.query_points(
+            COLLECTION,
+            query=dense,
+            using="dense",
+            query_filter=_video_filter(video_id),
+            limit=limit,
+            with_payload=True,
+        )
+        return [_hit(point) for point in response.points]
+
+    def search_sparse(self, video_id: str, indices: list[int], limit: int) -> list[Hit]:
+        response = self._client.query_points(
+            COLLECTION,
+            query=_sparse_query(indices),
+            using="sparse",
+            query_filter=_video_filter(video_id),
+            limit=limit,
+            with_payload=True,
+        )
+        return [_hit(point) for point in response.points]
+
+    def search_hybrid(
+        self, video_id: str, dense: list[float], indices: list[int], limit: int
+    ) -> list[Hit]:
+        """Dense and sparse in one call, merged by reciprocal rank fusion."""
+        only_this_video = _video_filter(video_id)
+        response = self._client.query_points(
+            COLLECTION,
+            prefetch=[
+                Prefetch(query=dense, using="dense", filter=only_this_video, limit=limit),
+                Prefetch(
+                    query=_sparse_query(indices),
+                    using="sparse",
+                    filter=only_this_video,
+                    limit=limit,
+                ),
+            ],
+            query=FusionQuery(fusion=Fusion.RRF),
+            limit=limit,
+            with_payload=True,
+        )
+        return [_hit(point) for point in response.points]
