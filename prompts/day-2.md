@@ -88,18 +88,45 @@ Report the numbers as they are. If reranking makes something worse, say so. With
 
 ## Step 2.4: Fix what the evaluation shows
 
-Read the missed questions and put each in a group: wrong language or script, chunk too long or short, captions misheard a word, or a mistake in my golden set. **Never edit the golden set yourself.** Tell me which lines look wrong.
+Step 2.3 found two problems, both on Hindi captions:
 
-Then try at most three changes, one at a time, re-running the evaluation each time. Likely ones:
+- Questions typed in Roman letters (Hinglish, Banglish) find nothing by keyword, because the captions write the same words in Devanagari ("window" against "विंडो"). Both misses at Hit@5, q26 and q30, are in this group.
+- Cloudflare reranking scored worse than no reranking (24 against 27 at Hit@5).
 
-1. Chunk length: 45, 60 or 90 seconds.
-2. Candidates sent to the reranker: 10, 20 or 30.
-3. Hinglish questions against Hindi captions, if that group scores clearly lower: add a small dictionary in `text.py` that maps common terms between scripts (`सर्च` and `search`) for keyword search only.
+First, read the two missed questions and put each in a group: wrong language or script, chunk too long or short, captions misheard a word, or a mistake in my golden set. **Never edit the golden set yourself.** Tell me which lines look wrong.
 
-Keep a change only if it helps by three or more questions overall without hurting a language group. Otherwise undo it. Record every attempt, including failures, in `evals/EXPERIMENTS.md`. This file is strong interview material.
+### How to judge a change
+
+Hit@5 is already 28 of 30, so it has no room left to show a gain. Judge each change by:
+
+- Hit@1, Hit@3 and MRR@10 overall,
+- the "Roman letters on Hindi captions" group,
+- whether q26 and q30 move into the top 5.
+
+Keep a change only if it helps on these **and** no question that is in the top 5 today drops out of it. Otherwise undo it.
+
+### Experiments, one at a time, in this order
+
+Re-run the retrieval evaluation after each one.
+
+1. **Cross-script keywords.** In `text.py`, add a small dictionary that maps common programming and DSA terms between Roman letters and Devanagari: window/विंडो, array/एरे, sum/सम, pointer/पॉइंटर, length/लेंथ, high/हाई, low/लो and similar. Use it for keyword search only, on both the question and the chunk side, so a Roman word and its Devanagari spelling become the same token. **Build the list from a general set of terms, not from the words in the golden questions,** so the result is not tuned to the test. Raise `INDEX_VERSION` and index the three videos again, since chunk tokens change.
+2. **Reranker candidates: 10, 20 and 30.** Report Jina tokens per question for each. The free key has 10M tokens in total, and each question used about 10,800 at 20 candidates.
+3. **Chunk length: 45, 60 and 90 seconds.** Only if 1 and 2 leave misses. This means indexing all three videos again.
+
+### Reranker fallback
+
+Change the live fallback: when Jina fails, keep the hybrid order and record `reranked_by` as `none`. Do not use Cloudflare reranking in the live path, because it measured worse than no reranking. Keep the `CloudflareReranker` class and its row in the evaluation, so the decision stays visible.
+
+### Held-out questions
+
+`evals/holdout.jsonl` holds questions I wrote without reading the captions. **Do not open it, use it or look at its results while tuning.** After the final choice is made, run the retrieval evaluation on it once and report those numbers separately, next to the golden-set numbers. If the file does not exist yet, skip this and tell me.
+
+### Record everything
+
+Write every attempt to `evals/EXPERIMENTS.md`, including the ones you undo, with their numbers and Jina tokens. State plainly that the experiments were tuned and measured on the same 30 golden questions, of which 10 were checked by a person, and that only the held-out set was not used for tuning. This file is strong interview material.
 
 **Self-review:** check all of this step's code and tell me what you found.
 
-**Checkpoint:** Show the before and after table. Commit message `perf: tune retrieval from evaluation results`.
+**Checkpoint:** Show the before and after table, the held-out numbers if the file exists, and the Jina tokens per question for the final setup. Commit message `perf: tune retrieval from evaluation results`.
 
 Last, ask before running `git tag day-2` and pushing.
