@@ -1,6 +1,6 @@
-"""Score the answers to the golden questions: right moment, right refusals, right language.
+"""Score the answers to a question set: right moment, right refusals, right language.
 
-Run: uv run python -m evals.run_answers [--limit N] [--yes]
+Run: uv run python -m evals.run_answers [--questions FILE --out NAME] [--limit N] [--yes]
 
 Questions go through service.ask() with the answer cache off. Provider replies are saved in
 evals/.cache/ as they arrive, so a stopped run continues where it left off and scoring again is
@@ -628,22 +628,45 @@ def _failures(results: Sequence[Result]) -> list[str]:
     return lines or ["None."]
 
 
+def _golden_sections(results: Sequence[Result]) -> list[str]:
+    return [
+        WINDOW_COMPARISON,
+        "",
+        '## Reranker "too low" score',
+        "",
+        CUT_DECISION,
+        "",
+        *_cut_section(results),
+        "",
+    ]
+
+
 def render_report(
-    results: Sequence[Result], in_set: int, settings: Settings, llm: CachedLLM
+    results: Sequence[Result], in_set: int, settings: Settings, llm: CachedLLM, other_set: str = ""
 ) -> str:
+    """`other_set` names a question file other than the golden one.
+
+    Its report leaves out what was measured or tuned on the golden questions.
+    """
     covered = [r for r in results if r.should_answer]
     checked = sum(r.question.human_checked for r in results)
+    asked_from = f"questions in `{other_set}`" if other_set else "golden questions"
     lines = [
         "# Answer evaluation",
         "",
         f"- Date: {date.today().isoformat()}",
-        f"- Questions: {len(results)} of the {in_set} golden questions, {len(covered)} covered and "
-        f"{len(results) - len(covered)} not.",
+        f"- Questions: {len(results)} of the {in_set} {asked_from}, "
+        f"{len(covered)} covered and {len(results) - len(covered)} not.",
         f"- Labels: set by a model reading the captions. {checked} of {len(results)} have "
         "`human_checked: true`, so this is not a human-labelled set.",
         f"- LLM: `{settings.llm_model}`. Reranker: `{settings.rerank_model}`. Embedding: "
         f"`{settings.embed_model}`. Vector store: qdrant {settings.qdrant_mode}.",
-        "- The answer cache is off. Retrieval was tuned on these same covered questions.",
+        "- The answer cache is off. "
+        + (
+            "The start rule was chosen on the golden questions, not on these."
+            if other_set
+            else "Retrieval was tuned on these same covered questions."
+        ),
         "- Timestamp accuracy: the moment starts inside a gold range or within "
         f"{NEAR_S:.0f} s of one. A wrong refusal counts as a miss.",
         "- Language match covers every summary the LLM wrote. Script and word lists decide it, "
@@ -662,14 +685,7 @@ def render_report(
         "",
         *_rule_section(results),
         "",
-        WINDOW_COMPARISON,
-        "",
-        '## Reranker "too low" score',
-        "",
-        CUT_DECISION,
-        "",
-        *_cut_section(results),
-        "",
+        *([] if other_set else _golden_sections(results)),
         "## Failures",
         "",
         *_failures(results),
@@ -763,7 +779,31 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--limit", type=sample_size, help="run a sample with covered and uncovered questions"
     )
     parser.add_argument("--yes", action="store_true", help="start without asking")
-    return parser.parse_args(argv)
+    golden = QUESTION_SETS["golden"][0]
+    parser.add_argument(
+        "--questions", type=Path, default=golden, help="question file (default: the golden set)"
+    )
+    parser.add_argument(
+        "--out",
+        type=report_name,
+        help="report name in evals/results, without .md (default: answers)",
+    )
+    args = parser.parse_args(argv)
+    if args.out is None:
+        if not is_golden(args.questions):
+            parser.error("--questions needs --out, so that it does not replace the golden report")
+        args.out = "answers"
+    return args
+
+
+def is_golden(path: Path) -> bool:
+    return path.resolve() == QUESTION_SETS["golden"][0].resolve()
+
+
+def report_name(text: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", text):
+        raise argparse.ArgumentTypeError("use only letters, digits, _ and -")
+    return text
 
 
 def sample_size(text: str) -> int:
@@ -780,7 +820,9 @@ def run(
     history: HistoryStore,
     http: httpx.Client,
 ) -> int:
-    everything = load_questions(QUESTION_SETS["golden"][0])
+    if not args.questions.is_file():
+        raise EvalStopped(f"There is no question file {args.questions}.")
+    everything = load_questions(args.questions)
     questions = sample(everything, args.limit)
     captions = caption_languages(store, {q.video_id for q in questions})
     caches = {
@@ -794,9 +836,10 @@ def run(
 
     pipeline = open_pipeline(settings, store, history, http, caches, live=True)
     results = run_all(questions, captions, pipeline)
-    report = render_report(results, len(everything), settings, pipeline.llm)
+    other_set = "" if is_golden(args.questions) else args.questions.name
+    report = render_report(results, len(everything), settings, pipeline.llm, other_set)
     # A sample must not replace the report on the full set.
-    stem = "answers" if len(questions) == len(everything) else "answers_sample"
+    stem = args.out if len(questions) == len(everything) else f"{args.out}_sample"
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     (RESULTS_DIR / f"{stem}.md").write_text(report, encoding="utf-8")
     (RESULTS_DIR / f"{stem}_hand_check.md").write_text(render_hand_check(results), encoding="utf-8")

@@ -444,3 +444,61 @@ def test_nothing_is_sent_without_a_yes(
 def test_a_sample_of_one_is_refused() -> None:
     with pytest.raises(SystemExit):
         run_answers.parse_args(["--limit", "1"])
+
+
+def test_without_options_the_golden_set_goes_to_the_answers_report() -> None:
+    args = run_answers.parse_args([])
+    assert (args.questions, args.out) == (run_answers.QUESTION_SETS["golden"][0], "answers")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--questions", "evals/holdout.jsonl"],  # would replace the golden report
+        ["--out", "../answers"],
+        ["--out", "answers.md"],
+        ["--out", ""],
+    ],
+)
+def test_unsafe_report_names_are_refused(argv: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        run_answers.parse_args(argv)
+
+
+def test_a_missing_question_file_stops_the_run(world: World, tmp_path: Path) -> None:
+    args = run_answers.parse_args(["--questions", str(tmp_path / "none.jsonl"), "--out", "x"])
+    with pytest.raises(EvalStopped, match="none.jsonl"):
+        run_answers.run(
+            args, Settings(_env_file=None), world.services.store, world.services.history, world.http
+        )
+
+
+@pytest.mark.parametrize(("limit", "stem"), [([], "mine"), (["--limit", "2"], "mine_sample")])
+def test_another_question_set_gets_its_own_report(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: list[str], stem: str
+) -> None:
+    base = {"video_id": "v", "lang": "en"}
+    rows = [
+        {**base, "id": "h1", "question": "x1", "covered": True, "gold_start": 5, "gold_end": 9},
+        {**base, "id": "h2", "question": "x2", "covered": True, "gold_start": 90, "gold_end": 99},
+        {**base, "id": "h3", "question": "x3", "covered": False},
+    ]
+    path = tmp_path / "other.jsonl"
+    path.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+    results = tmp_path / "results"
+    monkeypatch.setattr(run_answers, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(run_answers, "RESULTS_DIR", results)
+    monkeypatch.setattr(
+        run_answers, "open_pipeline", lambda *_, live: pipeline(world, tmp_path, ScriptedLLM())
+    )
+    args = run_answers.parse_args(["--questions", str(path), "--out", "mine", "--yes", *limit])
+    code = run_answers.run(
+        args, Settings(_env_file=None), world.services.store, world.services.history, world.http
+    )
+    assert code == 0
+    assert {file.name for file in results.iterdir()} == {f"{stem}.md", f"{stem}_hand_check.md"}
+    report = (results / f"{stem}.md").read_text(encoding="utf-8")
+    assert f"{2 if limit else 3} of the 3 questions in `other.jsonl`" in report
+    assert "| (c) main line" in report and "| (d) cited lines" in report
+    for golden_only in ("golden questions, 1", "How (d) was chosen", "too low", "tuned on"):
+        assert golden_only not in report
