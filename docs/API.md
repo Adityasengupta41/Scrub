@@ -15,7 +15,7 @@ All replies are JSON. The examples are real replies; `…` marks where a long li
 |---|---|
 | `POST /api/videos` | Starts indexing a video |
 | `GET /api/videos/{video_id}` | Status, title and progress |
-| `POST /api/videos/{video_id}/transcript` | Indexes pasted or uploaded captions |
+| `POST /api/videos/{video_id}/transcript` | Indexes a pasted transcript, if YouTube gave none |
 | `GET /api/videos/{video_id}/transcript` | Every line with its times |
 | `POST /api/ask` | Answers a question |
 | `GET /api/history` | This visitor's past questions |
@@ -41,6 +41,10 @@ All replies are JSON. The examples are real replies; `…` marks where a long li
 ```
 
 Then ask for the status every second or so until it is `ready` or `failed`.
+
+A video that uses a pasted transcript is fetched from YouTube again each time it is added. If that
+works, YouTube's captions replace the pasted ones. If not, the pasted ones stay and the video goes
+back to `ready`. Questions still work while YouTube is being tried.
 
 ## Video status: `GET /api/videos/{video_id}`
 
@@ -77,8 +81,8 @@ filled in:
 }
 ```
 
-To try again, send `POST /api/videos` again. For `TRANSCRIPT_BLOCKED`, show the box for pasting the
-transcript.
+To try again, send `POST /api/videos` again. For `TRANSCRIPT_BLOCKED` and `NO_CAPTIONS`, show the box
+for pasting a transcript.
 
 ## Paste a transcript: `POST /api/videos/{video_id}/transcript`
 
@@ -102,7 +106,16 @@ transcript.
 }
 ```
 
-If the video is already indexed, the reply is `200` and the pasted text is not used.
+This works only after `POST /api/videos` failed for the video with `TRANSCRIPT_BLOCKED` or
+`NO_CAPTIONS`. Otherwise the reply is `409` with `INVALID_REQUEST`, and nothing changes:
+
+- the video was not added by its link first, or it failed for another reason;
+- the video already has a transcript, fetched or pasted.
+
+If saving a pasted transcript fails, it can be pasted again. After a server restart, the video must be
+added by its link again first.
+
+Each IP address can paste 3 transcripts an hour. A text without times is refused and does not count.
 
 ## Transcript: `GET /api/videos/{video_id}/transcript`
 
@@ -172,7 +185,8 @@ Header `X-Session-Id: 3f0c1b9e-5a7d-4c86-9b1e-2d6f8a4e7c10`
   ],
   "cache": "miss",
   "similarity": null,
-  "timings_ms": {"embed": 1800, "search": 54, "rerank": 905, "llm": 784, "total": 3574}
+  "timings_ms": {"embed": 1800, "search": 54, "rerank": 905, "llm": 784, "total": 3574},
+  "transcript_source": "youtube"
 }
 ```
 
@@ -182,8 +196,21 @@ Header `X-Session-Id: 3f0c1b9e-5a7d-4c86-9b1e-2d6f8a4e7c10`
 - `cache` is `exact`, `semantic` or `miss`. `similarity` is how close the nearest stored question
   is, from 0 to 1, or `null` if there was none.
 - `timings_ms` has `0` for a step that did not run. The same question asked again took 30 ms.
-- Each session can ask 10 new questions an hour. A question that fails after the cache was checked
-  also counts. Answers from the cache do not.
+- `transcript_source` is `youtube`, or `uploaded` when a visitor pasted the transcript. Show a notice
+  for `uploaded`: nobody has checked that the text belongs to the video.
+
+Limits on new answers. Answers from the cache never count, but a question that fails after the cache
+was checked does.
+
+| Limit | Per | Error |
+|---|---|---|
+| 10 an hour | session | `BUSY`, 429 |
+| 30 an hour | IP address | `BUSY`, 429 |
+| 90 a day (UTC) | whole site | `DAILY_LIMIT`, 429 |
+
+The IP address is the last one in `X-Forwarded-For`, which the proxy adds, or the connection's own
+address without that header. It is kept only in memory, never stored. A server restart clears all
+counts.
 
 ## History: `GET /api/history`
 
@@ -240,6 +267,6 @@ Every error has this shape. `message` is written for the student and can be show
 | `VIDEO_UNAVAILABLE` | in the video status | Private, deleted or age-restricted |
 | `TRANSCRIPT_BLOCKED` | in the video status | YouTube blocks this server. Offer pasting the transcript |
 | `NOT_INDEXED` | 404, or 409 while it is being indexed | Add the video first, or wait |
-| `DAILY_LIMIT` | 429 | A provider's free limit for the day is used up |
-| `BUSY` | 503, 500, or 429 for the hourly question limit | Try again later. The message says when |
-| `INVALID_REQUEST` | 422, 404 or 405 | A field, header or path is wrong, or a pasted text has no times |
+| `DAILY_LIMIT` | 429 | The site's 90 new answers for the day, or a provider's daily limit, are used up |
+| `BUSY` | 503, 500, or 429 for an hourly limit | Try again later. The message says when |
+| `INVALID_REQUEST` | 422, 409, 404 or 405 | A field, header or path is wrong, a pasted text has no times, or this video does not accept a pasted transcript |

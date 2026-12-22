@@ -95,6 +95,7 @@ def test_from_link_to_answer(api: TestClient, world: World) -> None:
         ],
         "cache": "miss",
         "similarity": None,
+        "transcript_source": "youtube",
     }
 
 
@@ -168,10 +169,13 @@ def test_failed_indexing_is_reported_and_can_be_retried(
 def test_a_video_being_indexed_is_not_started_twice_or_answered(
     api: TestClient, world: World
 ) -> None:
-    api.app.state.jobs.start(VIDEO)  # type: ignore[attr-defined]
+    jobs = api.app.state.jobs  # type: ignore[attr-defined]
+    jobs.start(VIDEO)
+    assert "still being prepared" in assert_error(ask(api), 409, "NOT_INDEXED")
+    jobs.advance(VIDEO, "storing")
     world.index(VIDEO)  # some chunks are stored already
-    again = api.post("/api/videos", json={"url": VIDEO})
-    assert (again.status_code, again.json()["status"]) == (202, "indexing")
+    status = api.get(f"/api/videos/{VIDEO}").json()
+    assert (status["status"], status["stage"]) == ("indexing", "storing")
     assert world.transcripts.calls == 0
     assert "still being prepared" in assert_error(ask(api), 409, "NOT_INDEXED")
     assert_error(api.get(f"/api/videos/{VIDEO}/transcript"), 409, "NOT_INDEXED")
@@ -215,6 +219,189 @@ def test_an_unexpected_error_shows_no_details(api: TestClient, world: World) -> 
     assert "secret detail" not in response.text
 
 
+def from_ip(address: str, session: dict[str, str] = SESSION) -> dict[str, str]:
+    return {**session, "X-Forwarded-For": address}
+
+
+def block(api: TestClient, world: World, video_id: str = VIDEO) -> None:
+    """Make fetching from YouTube fail, as it may on a server."""
+    world.transcripts.error = IpBlocked(video_id)
+    api.post("/api/videos", json={"url": video_id})
+
+
+def paste(
+    api: TestClient, video_id: str = VIDEO, text: str = PANEL, headers: dict[str, str] | None = None
+) -> httpx.Response:
+    return api.post(f"/api/videos/{video_id}/transcript", json={"text": text}, headers=headers)
+
+
+def test_the_second_start_of_a_running_video_does_nothing(api: TestClient, world: World) -> None:
+    api.app.state.jobs.start(VIDEO)  # type: ignore[attr-defined]
+    again = api.post("/api/videos", json={"url": VIDEO})
+    assert (again.status_code, again.json()["status"]) == (202, "indexing")
+    assert world.transcripts.calls == 0
+
+
+@pytest.mark.parametrize("error", [None, VideoUnavailable(VIDEO), ConnectionError("down")])
+def test_pasting_is_refused_unless_captions_were_blocked_or_missing(
+    api: TestClient, world: World, error: Exception | None
+) -> None:
+    if error is not None:
+        world.transcripts.error = error
+        api.post("/api/videos", json={"url": VIDEO})
+    assert "by its link first" in assert_error(paste(api), 409, "INVALID_REQUEST")
+    assert_error(ask(api), 404, "NOT_INDEXED")
+
+
+def test_pasting_is_allowed_for_a_video_without_captions(api: TestClient, world: World) -> None:
+    world.transcripts.error = TranscriptsDisabled(VIDEO)
+    api.post("/api/videos", json={"url": VIDEO})
+    assert paste(api).status_code == 202
+    assert api.get(f"/api/videos/{VIDEO}").json()["status"] == "ready"
+
+
+def test_a_stored_transcript_cannot_be_overwritten_by_pasting(
+    api: TestClient, world: World
+) -> None:
+    block(api, world)
+    paste(api)
+    block(api, world)  # fails again, but the pasted transcript stays
+    assert api.get(f"/api/videos/{VIDEO}").json()["status"] == "ready"
+    other = paste(api, text="0:00\nsomething else\n")
+    assert "already has a transcript" in assert_error(other, 409, "INVALID_REQUEST")
+    lines = api.get(f"/api/videos/{VIDEO}/transcript").json()["lines"]
+    assert lines[0]["text"] == "hello and welcome"
+
+
+def test_pasting_can_be_retried_after_the_paste_itself_failed(
+    api: TestClient, world: World
+) -> None:
+    block(api, world)
+    world.embedder.error = ProviderError("Cloudflare: HTTP 400", 400)
+    paste(api)
+    assert api.get(f"/api/videos/{VIDEO}").json()["error"]["code"] == "BUSY"
+    world.embedder.error = None
+    assert paste(api).status_code == 202
+    assert api.get(f"/api/videos/{VIDEO}").json()["status"] == "ready"
+
+
+def test_answers_say_that_the_transcript_was_uploaded_until_youtube_replaces_it(
+    api: TestClient, world: World
+) -> None:
+    long_panel = "".join(f"0:{i:02d}\npasted {i}\n" for i in range(10))
+    block(api, world)
+    paste(api, text=long_panel)
+    stored = world.services.store.stored_video(VIDEO)
+    assert stored is not None and stored.caption_type == "uploaded"
+    uploaded = [ask(api).json() for _ in range(2)]
+    assert [answer["cache"] for answer in uploaded] == ["miss", "exact"]
+    assert [answer["transcript_source"] for answer in uploaded] == ["uploaded", "uploaded"]
+
+    world.transcripts.error = None
+    assert api.post("/api/videos", json={"url": VIDEO}).status_code == 202
+
+    fetched = ask(api).json()
+    assert (fetched["cache"], fetched["transcript_source"]) == ("miss", "youtube")
+    assert fetched["evidence"][0]["text"] == "line 3"
+    lines = api.get(f"/api/videos/{VIDEO}/transcript").json()["lines"]
+    assert [line["text"] for line in lines] == [f"line {i}" for i in range(20)]
+
+
+def test_the_uploaded_transcript_answers_while_youtube_is_tried_again(
+    api: TestClient, world: World
+) -> None:
+    block(api, world)
+    paste(api, text="".join(f"0:{i:02d}\npasted {i}\n" for i in range(10)))
+    api.app.state.jobs.start(VIDEO)  # type: ignore[attr-defined]
+    assert ask(api).json()["transcript_source"] == "uploaded"
+
+
+def test_three_uploads_an_hour_for_each_address(api: TestClient, world: World) -> None:
+    ids = [f"video{i:06d}" for i in range(4)]
+    for video_id in ids:
+        block(api, world, video_id)
+    home = {"X-Forwarded-For": "203.0.113.7"}
+    assert_error(paste(api, ids[0], "no times", home), 422, "INVALID_REQUEST")  # is not counted
+    for video_id in ids[:3]:
+        assert paste(api, video_id, headers=home).status_code == 202
+    message = assert_error(paste(api, ids[3], headers=home), 429, "BUSY")
+    assert "transcripts" in message
+    assert paste(api, ids[3], headers={"X-Forwarded-For": "203.0.113.8"}).status_code == 202
+
+
+def ask_thirty(api: TestClient, addresses: list[str]) -> None:
+    """Thirty new questions, each from a new session, so only the address can be limited."""
+    for number, address in enumerate(addresses):
+        headers = from_ip(address, {"X-Session-Id": f"session-{number:010d}"})
+        assert ask(api, f"What is step {number}?", headers).status_code == 200
+
+
+def test_thirty_questions_an_hour_for_each_address(api: TestClient, world: World) -> None:
+    world.index(VIDEO)
+    ask_thirty(api, ["203.0.113.7"] * 30)
+    question = "What is step 30?"
+    assert_error(ask(api, question, from_ip("203.0.113.7")), 429, "BUSY")
+    assert ask(api, question, from_ip("203.0.113.8")).status_code == 200
+
+
+def test_fake_addresses_in_front_do_not_get_around_the_limit(api: TestClient, world: World) -> None:
+    world.index(VIDEO)
+    ask_thirty(api, [f"198.51.100.{number}, 203.0.113.7" for number in range(30)])
+    fake_first = from_ip("198.51.100.99, 203.0.113.7")
+    assert_error(ask(api, "What is step 30?", fake_first), 429, "BUSY")
+
+
+def test_the_last_address_counts_when_the_header_is_sent_twice(
+    api: TestClient, world: World
+) -> None:
+    world.index(VIDEO)
+    ask_thirty(api, ["203.0.113.7"] * 30)
+    headers = [*SESSION.items(), ("X-Forwarded-For", "198.51.100.1")]
+    headers.append(("X-Forwarded-For", "203.0.113.7"))
+    body = {"video_id": VIDEO, "question": "What is step 30?"}
+    assert_error(api.post("/api/ask", json=body, headers=headers), 429, "BUSY")
+
+
+def test_without_the_header_the_connection_address_counts(api: TestClient, world: World) -> None:
+    world.index(VIDEO)
+    for number in range(30):
+        session = {"X-Session-Id": f"session-{number:010d}"}
+        assert ask(api, f"What is step {number}?", session).status_code == 200
+    assert_error(ask(api, "What is step 30?"), 429, "BUSY")
+    assert ask(api, "What is step 30?", from_ip("203.0.113.7")).status_code == 200
+
+
+def test_a_forwarded_header_that_is_no_address_is_ignored(api: TestClient, world: World) -> None:
+    world.index(VIDEO)
+    ask_thirty(api, [f"made-up-{number}" for number in range(30)])
+    assert_error(ask(api, "What is step 30?", from_ip("made-up-30")), 429, "BUSY")
+
+
+def test_the_daily_budget_stops_before_groq_but_not_the_cache(
+    api: TestClient, world: World
+) -> None:
+    world.index(VIDEO)
+    for number in range(90):
+        headers = from_ip(f"203.0.113.{number}", {"X-Session-Id": f"session-{number:010d}"})
+        assert ask(api, f"What is step {number}?", headers).status_code == 200
+    message = assert_error(
+        ask(api, "What is step 90?", from_ip("198.51.100.1")), 429, "DAILY_LIMIT"
+    )
+    assert "tomorrow" in message
+    assert len(world.llm.prompts) == 90
+    assert ask(api, "What is step 3?").json()["cache"] == "exact"
+
+
+def test_history_saved_before_the_source_field_still_opens(api: TestClient, world: World) -> None:
+    world.index(VIDEO)
+    old = ask(api).json()
+    api.delete("/api/history", headers=SESSION)
+    del old["transcript_source"]
+    world.services.history.add(SESSION["X-Session-Id"], VIDEO, QUESTION, old)
+    items = api.get("/api/history", headers=SESSION).json()["items"]
+    assert items[0]["answer"]["transcript_source"] == "youtube"
+
+
 def test_ten_new_questions_an_hour_but_cached_ones_are_free(api: TestClient, world: World) -> None:
     world.index(VIDEO)
     for number in range(10):
@@ -222,7 +409,8 @@ def test_ten_new_questions_an_hour_but_cached_ones_are_free(api: TestClient, wor
     message = assert_error(ask(api, "What is step 10?"), 429, "BUSY")
     assert "60 minutes" in message
     assert ask(api, "What is step 3?").json()["cache"] == "exact"
-    assert ask(api, "What is step 10?", SECOND_SESSION).status_code == 200
+    elsewhere = from_ip("203.0.113.7", SECOND_SESSION)
+    assert ask(api, "What is step 10?", elsewhere).status_code == 200
     assert len(world.llm.prompts) == 11
 
 
@@ -240,6 +428,8 @@ def test_other_invalid_requests_have_the_same_shape(api: TestClient, world: Worl
     assert_error(api.post("/api/videos", json={}), 422, "INVALID_REQUEST")
     assert_error(api.get("/api/history?limit=0", headers=SESSION), 422, "INVALID_REQUEST")
     assert_error(api.get("/api/nothing"), 404, "INVALID_REQUEST")
+    world.transcripts.error = IpBlocked(OTHER)
+    api.post("/api/videos", json={"url": OTHER})
     paste = api.post(f"/api/videos/{OTHER}/transcript", json={"text": "no times here"})
     assert "Show transcript" in assert_error(paste, 422, "INVALID_REQUEST")
 

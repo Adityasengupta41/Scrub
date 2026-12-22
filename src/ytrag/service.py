@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Literal
 
 import httpx
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
@@ -23,6 +24,7 @@ from ytrag.transcript import TranscriptLister
 logger = logging.getLogger(__name__)
 
 QDRANT_ERRORS = (UnexpectedResponse, ResponseHandlingException)
+TranscriptSource = Literal["youtube", "uploaded"]
 STAGES = ("embed", "search", "rerank", "llm", "total")
 
 
@@ -32,6 +34,10 @@ class NotIndexed(Exception):
 
 class StillIndexing(Exception):
     """The video's transcript is only partly stored."""
+
+
+class UploadRefused(Exception):
+    """This video does not take a pasted transcript. The message is safe to show the user."""
 
 
 @dataclass(frozen=True)
@@ -81,6 +87,7 @@ class Asked:
     cache: Lookup
     reranked_by: RerankedBy | None  # None when the answer came from the cache
     timings_ms: dict[str, int]  # one entry per stage; 0 for a stage that did not run
+    transcript_source: TranscriptSource
 
 
 @contextmanager
@@ -122,7 +129,8 @@ def ask(
             raise NotIndexed(video_id)
         key = _cache_key(video_id, video, language or detect_language(question))
         answer, cached, reranked_by = _ask(services, key, question, timings_ms, before_new_answer)
-    return Asked(answer, cached, reranked_by, timings_ms)
+    source: TranscriptSource = "uploaded" if video.caption_type == "uploaded" else "youtube"
+    return Asked(answer, cached, reranked_by, timings_ms, source)
 
 
 def _ask(

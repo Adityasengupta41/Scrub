@@ -1,5 +1,6 @@
 """The HTTP API. Run: uv run uvicorn ytrag.api:app --reload"""
 
+import ipaddress
 import logging
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractContextManager, asynccontextmanager
@@ -20,9 +21,19 @@ from ytrag.config import load_settings
 from ytrag.errors import BUSY, UNEXPECTED, ErrorCode, ErrorReply, error_reply
 from ytrag.ingest import Stage, ingest, is_current
 from ytrag.jobs import Failure, IndexJobs
-from ytrag.limits import LimitReached, QuestionLimiter
+from ytrag.limits import DailyBudgetUsed, LimitReached, Limits
 from ytrag.models import Line
-from ytrag.service import QDRANT_ERRORS, Asked, NotIndexed, Services, StillIndexing, open_services
+from ytrag.service import (
+    QDRANT_ERRORS,
+    Asked,
+    NotIndexed,
+    Services,
+    StillIndexing,
+    TranscriptSource,
+    UploadRefused,
+    open_services,
+)
+from ytrag.store import StoredVideo
 from ytrag.text import Language
 from ytrag.transcript import TranscriptError, parse_uploaded, parse_video_id
 
@@ -30,6 +41,8 @@ logger = logging.getLogger(__name__)
 
 FRONTEND = Path("frontend")
 MAX_TRANSCRIPT_CHARS = 2_000_000  # a 10-hour video is well under 1 million
+# A pasted transcript is taken only after fetching from YouTube failed with one of these.
+UPLOAD_AFTER = ("TRANSCRIPT_BLOCKED", "NO_CAPTIONS")
 
 
 class ErrorDetail(BaseModel):
@@ -98,6 +111,8 @@ class AnswerReply(BaseModel):
     cache: CacheStatus
     similarity: float | None
     timings_ms: dict[str, int]
+    # The default is for history saved before this field existed.
+    transcript_source: TranscriptSource = "youtube"
 
 
 class HistoryEntry(FromObject):
@@ -124,13 +139,24 @@ def _jobs(request: Request) -> IndexJobs:
     return request.app.state.jobs
 
 
-def _limiter(request: Request) -> QuestionLimiter:
-    return request.app.state.limiter
+def _limits(request: Request) -> Limits:
+    return request.app.state.limits
+
+
+def _client_ip(request: Request) -> str:
+    """The last X-Forwarded-For address, which the proxy adds; a visitor can fake the others."""
+    forwarded = ",".join(request.headers.getlist("X-Forwarded-For"))
+    last = forwarded.split(",")[-1].strip()
+    try:
+        return str(ipaddress.ip_address(last))
+    except ValueError:
+        return request.client.host if request.client else "unknown"
 
 
 ServicesDep = Annotated[Services, Depends(_services)]
 JobsDep = Annotated[IndexJobs, Depends(_jobs)]
-LimiterDep = Annotated[QuestionLimiter, Depends(_limiter)]
+LimitsDep = Annotated[Limits, Depends(_limits)]
+ClientIp = Annotated[str, Depends(_client_ip)]
 SessionId = Annotated[
     str,
     Header(
@@ -162,6 +188,8 @@ def _run_index(
     except (TranscriptError, ProviderError) as exc:
         logger.warning("Indexing %s failed: %s", video_id, exc)
         reply = error_reply(exc)
+        if lines is None and reply.code in UPLOAD_AFTER:
+            jobs.allow_upload(video_id)
     except QDRANT_ERRORS as exc:
         logger.warning("Indexing %s failed: Qdrant %s", video_id, type(exc).__name__)
         reply = BUSY
@@ -193,9 +221,8 @@ def _start_index(
     video_id: str,
     lines: Sequence[Line] | None = None,
 ) -> VideoReply:
-    """Index in the background, unless the video is ready or already being indexed."""
-    stored = services.store.stored_video(video_id)
-    if (stored is None or not is_current(stored)) and jobs.start(video_id):
+    """Index in the background, unless the video is already being indexed."""
+    if jobs.start(video_id):
         tasks.add_task(_run_index, services, jobs, video_id, lines)
     reply = _video_reply(services, jobs, video_id)
     response.status_code = 202 if reply.status == "indexing" else 200
@@ -210,7 +237,11 @@ def add_video(
     services: ServicesDep,
     jobs: JobsDep,
 ) -> VideoReply:
-    return _start_index(services, jobs, tasks, response, parse_video_id(body.url))
+    video_id = parse_video_id(body.url)
+    stored = services.store.stored_video(video_id)
+    if stored is not None and is_current(stored):
+        return _video_reply(services, jobs, video_id)
+    return _start_index(services, jobs, tasks, response, video_id)
 
 
 @router.get("/videos/{video_id}")
@@ -226,20 +257,42 @@ def add_transcript(
     response: Response,
     services: ServicesDep,
     jobs: JobsDep,
+    limits: LimitsDep,
+    ip: ClientIp,
 ) -> VideoReply:
+    """Only for a video whose captions YouTube did not give, and that has no transcript yet."""
     parsed_id = parse_video_id(video_id)
+    if services.store.stored_video(parsed_id) is not None:
+        raise UploadRefused("This video already has a transcript, so nothing was changed.")
+    if not jobs.may_upload(parsed_id):
+        raise UploadRefused(
+            "Add the video by its link first. Pasting a transcript is only for videos whose "
+            "captions could not be read from YouTube."
+        )
     lines = parse_uploaded(body.text)
+    limits.take_upload(ip)
     return _start_index(services, jobs, tasks, response, parsed_id, lines)
+
+
+def _usable_video(services: Services, jobs: IndexJobs, video_id: str) -> StoredVideo:
+    """The stored video, unless its transcript is missing or only partly stored.
+
+    While a new version is still being fetched, the stored one stays usable.
+    """
+    job = jobs.get(video_id)
+    running = job is not None and job.failure is None
+    stored = services.store.stored_video(video_id)
+    if running and (stored is None or job.stage == "storing"):
+        raise StillIndexing(video_id)
+    if stored is None:
+        raise NotIndexed(video_id)
+    return stored
 
 
 @router.get("/videos/{video_id}/transcript")
 def get_transcript(video_id: str, services: ServicesDep, jobs: JobsDep) -> TranscriptReply:
     parsed_id = parse_video_id(video_id)
-    if jobs.is_running(parsed_id):
-        raise StillIndexing(parsed_id)
-    stored = services.store.stored_video(parsed_id)
-    if stored is None:
-        raise NotIndexed(parsed_id)
+    stored = _usable_video(services, jobs, parsed_id)
     lines = services.store.lines(parsed_id)
     return TranscriptReply(
         video_id=parsed_id,
@@ -260,6 +313,7 @@ def _answer_reply(asked: Asked) -> AnswerReply:
         cache=asked.cache.status,
         similarity=asked.cache.similarity,
         timings_ms=asked.timings_ms,
+        transcript_source=asked.transcript_source,
     )
 
 
@@ -269,18 +323,18 @@ def ask(
     session_id: SessionId,
     services: ServicesDep,
     jobs: JobsDep,
-    limiter: LimiterDep,
+    limits: LimitsDep,
+    ip: ClientIp,
 ) -> AnswerReply:
     video_id = parse_video_id(body.video_id)
     # Half a transcript would give, and cache, a wrong "not covered".
-    if jobs.is_running(video_id):
-        raise StillIndexing(video_id)
+    _usable_video(services, jobs, video_id)
     asked = service.ask(
         services,
         video_id,
         body.question,
         body.language,
-        before_new_answer=lambda: limiter.take(session_id),
+        before_new_answer=lambda: limits.take_answer(session_id, ip),
     )
     reply = _answer_reply(asked)
     try:
@@ -364,9 +418,17 @@ def create_app(
 
     app = FastAPI(title="ytrag", lifespan=lifespan)
     app.state.jobs = IndexJobs()
-    app.state.limiter = QuestionLimiter()
+    app.state.limits = Limits()
     app.include_router(router)
-    for known in (TranscriptError, ProviderError, NotIndexed, StillIndexing, LimitReached):
+    for known in (
+        TranscriptError,
+        ProviderError,
+        NotIndexed,
+        StillIndexing,
+        UploadRefused,
+        LimitReached,
+        DailyBudgetUsed,
+    ):
         app.add_exception_handler(known, _on_known_error)
     for qdrant_error in QDRANT_ERRORS:
         app.add_exception_handler(qdrant_error, _on_qdrant_error)

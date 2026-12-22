@@ -24,6 +24,7 @@ class IndexJobs:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._jobs: dict[str, Job] = {}
+        self._uploads_allowed: set[str] = set()
 
     def start(self, video_id: str) -> bool:
         """False if the video is already being indexed. A failed video may start again."""
@@ -44,14 +45,20 @@ class IndexJobs:
     def finish(self, video_id: str) -> None:
         with self._lock:
             del self._jobs[video_id]
+            self._uploads_allowed.discard(video_id)
+
+    def allow_upload(self, video_id: str) -> None:
+        """Remembered apart from the failure, which a failed upload would replace."""
+        with self._lock:
+            self._uploads_allowed.add(video_id)
+
+    def may_upload(self, video_id: str) -> bool:
+        with self._lock:
+            return video_id in self._uploads_allowed
 
     def get(self, video_id: str) -> Job | None:
         with self._lock:
             return self._jobs.get(video_id)
-
-    def is_running(self, video_id: str) -> bool:
-        with self._lock:
-            return self._running(video_id)
 
     def _running(self, video_id: str) -> bool:
         job = self._jobs.get(video_id)

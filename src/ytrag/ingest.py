@@ -44,8 +44,15 @@ def _ignore_progress(stage: Stage) -> None:
     pass
 
 
-def is_current(stored: StoredVideo, language: str | None = None) -> bool:
-    """Stored with this INDEX_VERSION and, if a language is asked for, in that language."""
+def is_current(
+    stored: StoredVideo, language: str | None = None, *, uploading: bool = False
+) -> bool:
+    """Stored with this INDEX_VERSION and, if a language is asked for, in that language.
+
+    An uploaded transcript only stands in for YouTube's, so a fetch always tries to replace it.
+    """
+    if stored.caption_type == "uploaded" and not uploading:
+        return False
     if stored.index_version != INDEX_VERSION:
         return False
     if language is None:
@@ -90,7 +97,7 @@ def ingest(
     video_id = parse_video_id(url)
     store.ensure_collection()
     stored = store.stored_video(video_id)
-    if stored is not None and is_current(stored, language):
+    if stored is not None and is_current(stored, language, uploading=lines is not None):
         on_progress("ready")
         return IngestResult(
             video_id,

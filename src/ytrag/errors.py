@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ytrag.clients import ProviderError
-from ytrag.limits import LimitReached
-from ytrag.service import NotIndexed, StillIndexing
+from ytrag.limits import DailyBudgetUsed, LimitReached
+from ytrag.service import NotIndexed, StillIndexing, UploadRefused
 from ytrag.transcript import (
     InvalidUrl,
     NoCaptions,
@@ -44,7 +44,10 @@ INVALID_URL = ErrorReply(
     "That is not a YouTube video link. Copy the link from YouTube and try again.",
 )
 NO_CAPTIONS = ErrorReply(
-    422, "NO_CAPTIONS", "This video has no captions, so its content cannot be searched."
+    422,
+    "NO_CAPTIONS",
+    "This video has no captions on YouTube. If you have its captions as an .srt or .vtt file, "
+    "paste the text of the file here.",
 )
 VIDEO_UNAVAILABLE = ErrorReply(
     404,
@@ -76,13 +79,15 @@ UNEXPECTED = ErrorReply(500, "BUSY", "Something went wrong on our side. Try agai
 
 
 def _limit_reply(exc: LimitReached) -> ErrorReply:
-    unit = "minute" if exc.wait_minutes == 1 else "minutes"
-    return ErrorReply(
-        429,
-        "BUSY",
-        f"You have asked a lot of new questions this hour. You can ask the next one in "
-        f"{exc.wait_minutes} {unit}. Questions that were already answered still work.",
-    )
+    wait = "1 minute" if exc.wait_minutes == 1 else f"{exc.wait_minutes} minutes"
+    if exc.action == "upload":
+        message = f"Too many transcripts were pasted from your network. Try again in {wait}."
+    else:
+        message = (
+            "You, or others on your network, have asked a lot of new questions this hour. "
+            f"Try again in {wait}. Questions that were already answered still work."
+        )
+    return ErrorReply(429, "BUSY", message)
 
 
 def error_reply(exc: Exception) -> ErrorReply:
@@ -96,6 +101,8 @@ def error_reply(exc: Exception) -> ErrorReply:
             return VIDEO_UNAVAILABLE
         case TranscriptBlocked():
             return TRANSCRIPT_BLOCKED
+        case UploadRefused():
+            return ErrorReply(409, "INVALID_REQUEST", str(exc))
         case UnreadableUpload():
             return ErrorReply(422, "INVALID_REQUEST", str(exc))
         case TranscriptError():
@@ -106,6 +113,8 @@ def error_reply(exc: Exception) -> ErrorReply:
             return STILL_INDEXING
         case LimitReached():
             return _limit_reply(exc)
+        case DailyBudgetUsed():
+            return DAILY_LIMIT
         case ProviderError():
             return DAILY_LIMIT if exc.daily_limit else BUSY
         case _:

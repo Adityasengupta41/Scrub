@@ -1,9 +1,13 @@
+from collections.abc import Iterator
+
 import httpx
 import pytest
+from fakes import World
 
-from ytrag.cli import CheckResult, run_doctor
+from ytrag.cli import CheckResult, main, run_doctor
 from ytrag.clients import EMBED_DIM
 from ytrag.config import Settings
+from ytrag.service import ask
 
 KEYS = {
     "groq_api_key": "gsk-secret",
@@ -81,3 +85,70 @@ def test_groq_http_error_fails_without_leaking_keys(status: int) -> None:
     for result in results:
         for secret in KEYS.values():
             assert secret not in result.detail
+
+
+VIDEO = "aaaaaaaaaaa"
+OTHER = "bbbbbbbbbbb"
+
+
+@pytest.fixture
+def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
+    """Two indexed videos with one cached answer each, opened by the command."""
+    made = World()
+    for video_id in (VIDEO, OTHER):
+        made.index(video_id)
+        ask(made.services, video_id, "What is a loop?")
+    monkeypatch.setattr("ytrag.cli.load_settings", make_settings)
+    monkeypatch.setattr("ytrag.cli.open_client", lambda settings: made.client)
+    monkeypatch.setattr(made.client, "close", lambda: None)  # so the test can look afterwards
+    yield made
+    monkeypatch.undo()
+    made.close()
+
+
+def stored(world: World, video_id: str) -> tuple[int, int]:
+    return world.services.store.count(video_id), world.services.cache.count(video_id)
+
+
+def test_forget_deletes_one_video_after_a_yes(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert stored(world, VIDEO) == (1, 1)
+    monkeypatch.setattr("builtins.input", lambda prompt: "yes")
+    assert main(["forget", f"https://youtu.be/{VIDEO}"]) == 0
+    assert stored(world, VIDEO) == (0, 0)
+    assert stored(world, OTHER) == (1, 1)
+    shown = capsys.readouterr().out
+    assert "Binary Search" in shown
+    assert "1 chunks, 1 cached answers" in shown
+
+
+@pytest.mark.parametrize("reply", ["no", "", "y"])
+def test_forget_deletes_nothing_without_a_yes(
+    world: World, monkeypatch: pytest.MonkeyPatch, reply: str
+) -> None:
+    monkeypatch.setattr("builtins.input", lambda prompt: reply)
+    assert main(["forget", VIDEO]) == 1
+    assert stored(world, VIDEO) == (1, 1)
+
+
+def test_forget_without_a_terminal_deletes_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_terminal(prompt: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", no_terminal)
+    assert main(["forget", VIDEO]) == 1
+    assert stored(world, VIDEO) == (1, 1)
+
+
+def test_forget_an_unknown_video_asks_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def unexpected(prompt: str) -> str:
+        raise AssertionError("no question expected")
+
+    monkeypatch.setattr("builtins.input", unexpected)
+    assert main(["forget", "ccccccccccc"]) == 1
+    assert "Nothing is stored" in capsys.readouterr().out

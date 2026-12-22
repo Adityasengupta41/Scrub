@@ -1,4 +1,4 @@
-"""Terminal commands: `ytrag doctor`, `transcript`, `add`, `search` and `ask`."""
+"""Terminal commands: `ytrag doctor`, `transcript`, `add`, `search`, `ask` and `forget`."""
 
 import argparse
 import io
@@ -15,7 +15,7 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 
 from ytrag import service
 from ytrag.answer import Answer
-from ytrag.cache import Lookup
+from ytrag.cache import AnswerCache, Lookup
 from ytrag.clients import TIMEOUT_S, CloudflareEmbedder, JinaReranker, ProviderError
 from ytrag.config import ConfigError, Settings, load_settings
 from ytrag.ingest import ingest
@@ -264,6 +264,50 @@ def ask(url: str, question: str) -> int:
     return 0
 
 
+def _confirmed(question: str) -> bool:
+    try:
+        return input(f"{question} (yes / no) ").strip().lower() == "yes"
+    except EOFError:  # no terminal to answer from
+        return False
+
+
+def forget(url: str) -> int:
+    """Delete a video's chunks and cached answers, after a yes."""
+    try:
+        video_id = parse_video_id(url)
+        client = open_client(load_settings())
+    except (TranscriptError, ConfigError, StoreError) as exc:
+        print(f"Error: {exc}")
+        return 1
+    try:
+        store = ChunkStore(client)
+        cache = AnswerCache(client, store)
+        store.ensure_collection()
+        cache.ensure_collection()
+        video = store.stored_video(video_id)
+        chunks, answers = store.count(video_id), cache.count(video_id)
+        if not chunks and not answers:
+            print(f"Nothing is stored for {video_id}.")
+            return 1
+        if video is not None:
+            print(f"Title:    {video.title}")
+            print(f"Captions: {video.caption_type or 'unknown'}")
+        print(f"Stored:   {chunks} chunks, {answers} cached answers")
+        if not _confirmed(f"Delete all of this for {video_id}?"):
+            print("Nothing was deleted.")
+            return 1
+        # Cached answers go first: if the second step fails, none are left without a transcript.
+        cache.delete_video(video_id)
+        store.delete_video(video_id)
+    except QDRANT_ERRORS as exc:
+        print(f"Error: Qdrant {type(exc).__name__}: {exc}")
+        return 1
+    finally:
+        client.close()
+    print("Deleted.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # Piped or redirected output on Windows defaults to cp1252, which cannot print Hindi or Bengali.
     if isinstance(sys.stdout, io.TextIOWrapper):
@@ -285,6 +329,8 @@ def main(argv: list[str] | None = None) -> int:
     question = commands.add_parser("ask", help="answer a question from a video, with a timestamp")
     question.add_argument("url", help="YouTube link or 11-character video ID of an indexed video")
     question.add_argument("question")
+    remove = commands.add_parser("forget", help="delete a video's chunks and cached answers")
+    remove.add_argument("url", help="YouTube link or 11-character video ID")
     args = parser.parse_args(argv)
     if args.command == "transcript":
         return transcript(args.url, args.lang)
@@ -294,4 +340,6 @@ def main(argv: list[str] | None = None) -> int:
         return search(args.url, args.question, args.mode)
     if args.command == "ask":
         return ask(args.url, args.question)
+    if args.command == "forget":
+        return forget(args.url)
     return doctor()

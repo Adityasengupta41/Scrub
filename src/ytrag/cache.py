@@ -13,6 +13,7 @@ from qdrant_client.models import (
     Distance,
     FieldCondition,
     Filter,
+    FilterSelector,
     MatchValue,
     PayloadSchemaType,
     PointStruct,
@@ -71,6 +72,10 @@ def _point_id(key: CacheKey, question: str) -> str:
     return str(uuid.uuid5(POINT_NAMESPACE, name))
 
 
+def _video_filter(video_id: str) -> Filter:
+    return Filter(must=[FieldCondition(key="video_id", match=MatchValue(value=video_id))])
+
+
 def _key_filter(key: CacheKey) -> Filter:
     return Filter(
         must=[
@@ -93,6 +98,14 @@ class AnswerCache:
         )
         for name, schema in KEY_INDEXES.items():
             self._client.create_payload_index(COLLECTION, field_name=name, field_schema=schema)
+
+    def count(self, video_id: str) -> int:
+        return self._client.count(COLLECTION, count_filter=_video_filter(video_id)).count
+
+    def delete_video(self, video_id: str) -> None:
+        self._client.delete(
+            COLLECTION, points_selector=FilterSelector(filter=_video_filter(video_id))
+        )
 
     def find_exact(self, key: CacheKey, question: str) -> Lookup | None:
         """Needs no question vector, so it can run before the question is embedded."""
