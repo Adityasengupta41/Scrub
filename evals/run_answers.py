@@ -67,8 +67,9 @@ from ytrag.timestamps import LEAD_S, POINT_IF_UNDER_S, cited_groups, clock
 GROQ_TOKENS_PER_MINUTE = 7_500
 GROQ_REQUESTS_PER_MINUTE = 9
 GROQ_WAITS_S = (20.0, 40.0, 60.0, 60.0)
-# From results/retrieval.md, for the estimate only.
-JINA_TOKENS_PER_QUESTION = 8_100
+# For the estimate only: 8,100 to rank chunks (results/retrieval.md) and 1,700 to choose the start.
+JINA_TOKENS_PER_QUESTION = 9_800
+JINA_CALLS_PER_QUESTION = 2
 # One bad reply is a result; several in a row mean something is broken, so save the quota.
 MAX_ERRORS_IN_A_ROW = 3
 
@@ -79,14 +80,41 @@ START_RULES = {
     "a": "first cited line of the group",
     "b": "main line",
     "c": "main line minus 5 s, not before the group",
+    "d": "cited lines Jina ranks best, minus 5 s (what the app did)",
 }
 # Wider than what the app removes, so that it also finds what the app misses.
 LINE_MENTION = re.compile(r"\b[Ll]ines?\s*L?\d|\bL\d|(?:लाइन|पंक्ति|লাইন)\D{0,3}\d")
 START_DECISION = (
-    "**Decision, 2026-12-23: the app uses (c).** All three rules tied on accuracy within 15 s, and "
-    "a tie goes to (c). So these numbers do not show that (c) is better. It was also chosen on the "
-    "same 30 questions it is scored on."
+    "**Decision, 2026-12-23: the app uses (d).** It falls back to (c) when Jina fails or only one "
+    "line is cited."
 )
+# Measured once on the saved replies. A to C are not in the code, so they are not recalculated.
+WINDOW_COMPARISON = """\
+### How (d) was chosen
+
+**(d) was chosen on the same 30 questions it is scored on, so its score is the best case. New \
+questions may do worse.** Three questions fixed is also weak evidence.
+
+Rules A to D group the cited lines into 15 s windows and start 5 s before the chosen window. \
+"Current" is (c), the rule used before. These numbers were measured once, on 2026-12-23.
+
+| Rule | Within 15 s | Range overlaps gold | Fixed | Broken |
+|---|---|---|---|---|
+| Current: main line | 77% (23/30) | 73% (22/30) | | |
+| A. Most cited lines | 83% (25/30) | 73% (22/30) | q12, q13, q18 | q23 |
+| B. Most question and summary words | 83% (25/30) | 67% (20/30) | q03, q12, q13 | q17 |
+| C. A + B | 80% (24/30) | 70% (21/30) | q12, q13, q18 | q17, q23 |
+| **D. Jina score, now (d)** | **87% (26/30)** | **77% (23/30)** | q03, q12, q13 | none |
+
+- The test, fixed before scoring: gain at least 2 questions and break none. Only D passed.
+- No rule could pass 28 of 30: q26 cites no line in a gold range, and q30 was refused.
+- **D can start late.** It starts 41 s later than (c) on q07, 65 s on q14 (in its second gold \
+range) and 64 s on q29. These count as right because the gold ranges are long, but the student may \
+miss the beginning of the explanation.
+- On overlap, D gains q12, q13 and q29 and loses q21 and q23, which are single times that now fall \
+up to 5 s before the gold range.
+- Cost: 48,448 Jina tokens for 29 questions, about 1,670 each and 14,405 at most. The median call \
+took 0.36 s. Answers from the cache need no call."""
 CUT_DECISION = (
     "**Decision, 2026-12-23: the app does not use this score.** The LLM already refuses all three "
     "uncovered questions it would refuse (q31, q32, q36), so it would only save three LLM calls. "
@@ -169,7 +197,8 @@ class PipelineJina:
         reply = self._inner.rerank(question, texts)
         self.meter.spent_s += time.perf_counter() - started
         self.meter.charged_s += reply.seconds
-        self.best_score = max(reply.scores, default=None)
+        if self.best_score is None:  # the first call ranks chunks; a second one chooses the start
+            self.best_score = max(reply.scores, default=None)
         return reply.scores
 
 
@@ -406,8 +435,9 @@ def render_plan(plan: Plan, total: int) -> str:
             f"{total} questions, {total - plan.groq} of them already saved.",
             f"Groq: about {plan.groq} requests and {tokens:,} tokens (free plan: 100 requests and "
             "200,000 tokens a day), plus one request for each summary in the wrong script.",
-            f"Jina: up to {plan.jina} requests, about {plan.jina * JINA_TOKENS_PER_QUESTION:,} "
-            f"tokens. Cloudflare: up to {plan.cloudflare} embeddings.",
+            f"Jina: up to {plan.jina * JINA_CALLS_PER_QUESTION} requests, about "
+            f"{plan.jina * JINA_TOKENS_PER_QUESTION:,} tokens. "
+            f"Cloudflare: up to {plan.cloudflare} embeddings.",
             f"Time: about {minutes:.0f} minutes, mostly waiting for Groq's limit.",
         ]
     )
@@ -456,7 +486,7 @@ def choose_cut(results: Sequence[Result]) -> ScoreCut | None:
 
 
 def rule_spans(answer: Answer) -> dict[str, Span]:
-    """The moment each start rule gives. The end is the group's end under every rule."""
+    """The moment each start rule gives. (a) to (c) share the end of the main line's group."""
     lines = {line.idx: line for line in answer.evidence}
     group = next(g for g in cited_groups(list(lines), lines) if answer.main_line in g)
     first, end = int(lines[group[0]].start), int(lines[group[-1]].end)
@@ -464,7 +494,12 @@ def rule_spans(answer: Answer) -> dict[str, Span]:
     starts = {"a": first, "b": int(main), "c": max(first, int(main - LEAD_S))}
     # A group shorter than this is shown as a single time.
     is_point = end - first < POINT_IF_UNDER_S
-    return {rule: (start, start if is_point else end) for rule, start in starts.items()}
+    spans: dict[str, Span] = {
+        rule: (start, start if is_point else end) for rule, start in starts.items()
+    }
+    if answer.moment is not None:
+        spans["d"] = (answer.moment.start, answer.moment.end)
+    return spans
 
 
 def _rule_section(results: Sequence[Result]) -> list[str]:
@@ -494,8 +529,8 @@ def _rule_section(results: Sequence[Result]) -> list[str]:
         "",
         "Questions where the rules give different starts:",
         "",
-        "| Question | Gold | (a) | (b) | (c) |",
-        "|---|---|---|---|---|",
+        "| Question | Gold | (a) | (b) | (c) | (d) |",
+        "|---|---|---|---|---|---|",
     ]
     for r in covered:
         by_rule = spans.get(r.question.id)
@@ -626,6 +661,8 @@ def render_report(
         START_DECISION,
         "",
         *_rule_section(results),
+        "",
+        WINDOW_COMPARISON,
         "",
         '## Reranker "too low" score',
         "",

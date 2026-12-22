@@ -7,7 +7,8 @@ from ytrag.models import Line
 
 MAX_GAP = 2  # cited lines at most this far apart belong to one moment
 POINT_IF_UNDER_S = 10  # a shorter range is shown as a single time
-LEAD_S = 5  # start this long before the main line, so its first words are not missed
+LEAD_S = 5  # start this long before the chosen line, so its first words are not missed
+WINDOW_S = 15  # cited lines that start this close together are judged as one place to start
 
 
 @dataclass(frozen=True)
@@ -34,10 +35,32 @@ def cited_groups(cited: list[int], allowed: dict[int, Line]) -> list[list[int]]:
     return groups
 
 
-def _moment(group: list[int], allowed: dict[int, Line], main_line: int | None = None) -> Moment:
-    """The group's time range. With a main line in it, the range starts just before that line."""
+def start_windows(cited: Sequence[Line]) -> list[list[Line]]:
+    """One window for each cited line: that line and the cited lines starting soon after it."""
+    return [
+        [line for line in cited if first.start <= line.start < first.start + WINDOW_S]
+        for first in cited
+    ]
+
+
+def pick_start_line(
+    windows: Sequence[Sequence[Line]], scores: Sequence[float], main_line: Line
+) -> int:
+    """The first line of the best window. Equal scores: nearest the main line, then the earlier."""
+
+    def preference(scored: tuple[Sequence[Line], float]) -> tuple[float, float, float]:
+        window, score = scored
+        start = window[0].start
+        return score, -abs(start - main_line.start), -start
+
+    best, _ = max(zip(windows, scores, strict=True), key=preference)
+    return best[0].idx
+
+
+def _moment(group: list[int], allowed: dict[int, Line], start: int | None = None) -> Moment:
+    """The group's time range, from its first line unless another start is given."""
     first, end = int(allowed[group[0]].start), int(allowed[group[-1]].end)
-    start = first if main_line is None else max(first, int(allowed[main_line].start - LEAD_S))
+    start = first if start is None else start
     if end - first < POINT_IF_UNDER_S:
         return Moment(start, start, clock(start))
     return Moment(start, end, f"{clock(start)}–{clock(end)}")
@@ -70,16 +93,20 @@ def pick_main_line(
 
 
 def resolve_moments(
-    cited: list[int], main_line: int, allowed: dict[int, Line]
+    cited: list[int], main_line: int, allowed: dict[int, Line], start_line: int | None = None
 ) -> tuple[Moment, tuple[Moment, ...]]:
-    """The moment around `main_line`, and the other cited moments in video order.
+    """The moment to play, and the other cited moments in video order.
 
-    `main_line` comes from pick_main_line. Needs no chunk ranking, so a stored answer can be
-    turned back into the same moments from its line numbers alone.
+    `start_line` comes from pick_start_line, and the moment starts just before it. Without one, the
+    moment starts just before `main_line`, but not before its group. Needs no chunk ranking or
+    scores, so a stored answer can be turned back into the same moments from line numbers alone.
     """
+    chosen = main_line if start_line is None else start_line
     groups = cited_groups(cited, allowed)
-    main = next((group for group in groups if main_line in group), None)
+    main = next((group for group in groups if chosen in group), None)
     if main is None:
-        raise ValueError(f"Main line {main_line} is not a valid cited line")
+        raise ValueError(f"Line {chosen} is not a valid cited line")
+    earliest = int(allowed[main[0]].start) if start_line is None else 0
+    start = max(earliest, int(allowed[chosen].start - LEAD_S))
     others = tuple(_moment(group, allowed) for group in groups if group is not main)
-    return _moment(main, allowed, main_line), others
+    return _moment(main, allowed, start), others

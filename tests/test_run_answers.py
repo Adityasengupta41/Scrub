@@ -288,19 +288,36 @@ def test_a_sample_has_both_kinds() -> None:
     assert len(sample(questions, 39)) == 39
 
 
-def test_the_start_rules_share_the_end_and_c_is_what_the_app_does() -> None:
+def test_the_start_rules_and_d_is_what_the_app_did() -> None:
     lines = {i: Line(i, i * 10.0, (i + 1) * 10.0, "t") for i in range(10, 14)}
-    moment, others = resolve_moments(list(lines), 12, lines)
-    answer = Answer(True, "x", "en", moment, tuple(lines.values()), 12, others)
+    moment, others = resolve_moments(list(lines), 12, lines, start_line=13)
+    answer = Answer(True, "x", "en", moment, tuple(lines.values()), 12, others, start_line=13)
     spans = rule_spans(answer)
-    assert spans == {"a": (100, 140), "b": (120, 140), "c": (115, 140)}
-    assert spans["c"] == (moment.start, moment.end)
+    assert spans == {"a": (100, 140), "b": (120, 140), "c": (115, 140), "d": (125, 140)}
+    fallback, _ = resolve_moments(list(lines), 12, lines)
+    assert spans["c"] == (fallback.start, fallback.end)
+
+
+def test_the_best_score_is_the_chunk_score_not_the_start_score(
+    world: World, tmp_path: Path
+) -> None:
+    class ChunksThenWindows:
+        calls = 0
+
+        def rerank(self, question: str, texts: list[str]) -> TimedScores:
+            self.calls += 1
+            return TimedScores([0.3 if self.calls == 1 else 0.9] * len(texts), 0.2, 10)
+
+    jina = ChunksThenWindows()
+    made = pipeline(world, tmp_path, ScriptedLLM(), jina=jina)
+    assert run_one(question(), "en", made).best_score == 0.3
+    assert jina.calls == 2
 
 
 def test_a_wrong_refusal_counts_against_every_start_rule() -> None:
     right = result(start=12)
     table = "\n".join(_rule_section([right, result(id="q2", summary=None)]))
-    assert table.count("| 50% (1/2) |") >= 3
+    assert table.count("| 50% (1/2) |") == 4
 
 
 def test_the_cut_refuses_no_covered_question() -> None:

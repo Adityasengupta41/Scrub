@@ -88,7 +88,7 @@ def test_from_link_to_answer(api: TestClient, world: World) -> None:
         "covered": True,
         "summary": "It halves.",
         "language": "en",
-        "moment": {"start": 12, "end": 12, "label": "0:12"},
+        "moment": {"start": 7, "end": 7, "label": "0:07"},
         "also_at": [],
         "evidence": [
             {"idx": 3, "start": 12.0, "end": 16.0, "text": "line 3"},

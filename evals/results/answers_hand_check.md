@@ -6,7 +6,7 @@
 
 **Question:** How do I write a function that accepts any number of arguments?  
 **Summary:** You can define a function with a *args parameter to accept a dynamic number of arguments. Inside the function, *args is received as a tuple, allowing you to iterate over it or use functions like sum to process any number of inputs.  
-**Moment:** [36:41](https://youtu.be/6GuyMZ-cSzE?t=2201)
+**Moment:** [37:02–37:16](https://youtu.be/6GuyMZ-cSzE?t=2222)
 
 Evidence:
 
@@ -29,7 +29,7 @@ Evidence:
 
 **Question:** When merging two sorted arrays, which pointer moves forward after each comparison?  
 **Summary:** After each comparison, the pointer for the array whose element was placed into the merged array is moved forward, while the other pointer stays unchanged.  
-**Moment:** [15:12](https://youtu.be/nPdxCoVHC90?t=912)
+**Moment:** [15:19](https://youtu.be/nPdxCoVHC90?t=919)
 
 Evidence:
 
@@ -45,7 +45,7 @@ Evidence:
 
 **Question:** duto sorted array kivabe merge kore?  
 **Summary:** Duto sorted array merge korar jonno duita pointer use kore compare kora hoy. Prothome i and j pointer duita array er start e set kora hoy, tarpor choto element ta result array te add kore sei pointer ke increment kora hoy. Eibhabe shob element merge hoye ekta sorted array paoa jay, ebong time complexity O(n+m).  
-**Moment:** [18:47](https://youtu.be/nPdxCoVHC90?t=1127)
+**Moment:** [18:42](https://youtu.be/nPdxCoVHC90?t=1122)
 
 Evidence:
 
@@ -68,7 +68,7 @@ Evidence:
 
 **Question:** What does the continue keyword do inside a loop?  
 **Summary:** The continue keyword causes the loop to skip the remaining statements in the current iteration and immediately start the next iteration.  
-**Moment:** [26:55–27:07](https://youtu.be/6GuyMZ-cSzE?t=1615)
+**Moment:** [26:53–27:07](https://youtu.be/6GuyMZ-cSzE?t=1613)
 
 Evidence:
 
@@ -85,7 +85,7 @@ Evidence:
 
 **Question:** .env file se API key ko code mein kaise load karte hain?  
 **Summary:** Sabse pehle aap apne project folder mein .env file banate hain. Is file mein aap "Google API key=YOUR_KEY" likhte hain. Phir aap .env module install karte hain aur uska method call karte hain. Ye method .env file se key ko environment variable mein load karta hai, jise aapka code use kar sakta hai.  
-**Moment:** [49:43](https://youtu.be/6GuyMZ-cSzE?t=2983)
+**Moment:** [50:32–50:49](https://youtu.be/6GuyMZ-cSzE?t=3032)
 
 Evidence:
 
@@ -108,7 +108,7 @@ Evidence:
 
 **Question:** ek array khatam ho jaye to dusre array ke bache hue elements ka kya karte hain?  
 **Summary:** Jab ek array khatam ho jata hai, to doosre array ke bache hue elements ko seedha hi result array mein daal dete hain, bina kisi aur comparison ke. Unka order wahi rehta hai jo original array mein tha.  
-**Moment:** [17:40–17:56](https://youtu.be/nPdxCoVHC90?t=1060)
+**Moment:** [17:44–17:56](https://youtu.be/nPdxCoVHC90?t=1064)
 
 Evidence:
 
@@ -127,7 +127,7 @@ Evidence:
 
 **Question:** sorted array ke squares wale question mein brute force ki time complexity kya hai?  
 **Summary:** Brute force approach mein har element ka square karna O(n) hota hai aur phir array ko sort karna O(n log n) hota hai. In dono independent steps ka maximum time complexity n log n hota hai, isliye overall brute force ki time complexity n log n hai.  
-**Moment:** [7:07](https://youtu.be/nPdxCoVHC90?t=427)
+**Moment:** [6:43–6:59](https://youtu.be/nPdxCoVHC90?t=403)
 
 Evidence:
 
@@ -151,7 +151,7 @@ Evidence:
 
 **Question:** নেগেটিভ অংশের স্কোয়ার করার পরে রিভার্স করতে হয় কেন?  
 **Summary:** নেগেটিভ অংশকে স্কোয়ার করার পরে রিভার্স করতে হয় কারণ স্কোয়ার করার ফলে মানগুলো উল্টো ক্রমে থাকে; রিভার্স করলে সঠিক ক্রমে সাজানো যায়।  
-**Moment:** [44:03](https://youtu.be/nPdxCoVHC90?t=2643)
+**Moment:** [43:58](https://youtu.be/nPdxCoVHC90?t=2638)
 
 Evidence:
 
@@ -166,7 +166,7 @@ Evidence:
 
 **Question:** Amazon-এর লোক নেওয়া আর ছাঁটাইয়ের উদাহরণ দিয়ে কী বোঝানো হয়েছে?  
 **Summary:** এই উদাহরণে Amazon কীভাবে কর্মী নিয়োগ ও ছাঁটাই করে কাজের পরিমাণের সঙ্গে সামঞ্জস্য রাখে তা দেখানো হয়েছে। প্রথমে অতিরিক্ত মানুষ নিয়োগ করা হয়, তারপর কাজের দক্ষতা ও প্রয়োজন অনুযায়ী কম কর্মী রেখে আবার কাজ চালিয়ে যায়, এবং এই প্রক্রিয়ায় সর্বোত্তম কর্মী সংখ্যা নির্ধারণ করা হয়।  
-**Moment:** [48:20](https://youtu.be/DL8LSXUsfWE?t=2900)
+**Moment:** [49:24–49:37](https://youtu.be/DL8LSXUsfWE?t=2964)
 
 Evidence:
 
@@ -244,7 +244,7 @@ Evidence:
 
 **Question:** টাপল আর লিস্টের মধ্যে পার্থক্য কী?  
 **Summary:** টাপল এবং লিস্ট উভয়ই উপাদানগুলোর সংগ্রহ, তবে লিস্টে স্কোয়ার ব্র্যাকেট ব্যবহার করা হয় এবং টাপলে প্যারেনথেসিস ব্যবহার করা হয়। টাপল অপরিবর্তনীয় (immutable), তাই একবার তৈরি হলে তার মান পরিবর্তন করা যায় না, যেখানে লিস্ট পরিবর্তনযোগ্য (mutable)।  
-**Moment:** [28:07](https://youtu.be/6GuyMZ-cSzE?t=1687)
+**Moment:** [28:24](https://youtu.be/6GuyMZ-cSzE?t=1704)
 
 Evidence:
 

@@ -1,5 +1,6 @@
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 from fakes import World
@@ -82,7 +83,81 @@ def test_asking_while_jina_is_down_answers_but_stores_nothing(world: World) -> N
     result = ask(world.services, VIDEO, QUESTION)
     assert result.answer.covered
     assert result.reranked_by == "none"
+    assert result.answer.start_line is None
     assert world.client.count(CACHE).count == 0
+
+
+class WindowJina:
+    """Keeps the chunk order, then replies to the call that chooses the start."""
+
+    def __init__(self, reply: list[float] | ProviderError) -> None:
+        self.reply = reply
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def rerank(self, question: str, texts: list[str]) -> list[float]:
+        self.calls.append((question, texts))
+        if len(self.calls) == 1:
+            return [1.0] * len(texts)
+        if isinstance(self.reply, ProviderError):
+            raise self.reply
+        return self.reply
+
+
+def cite(world: World, monkeypatch: pytest.MonkeyPatch, cited: list[int]) -> None:
+    """The LLM cites these lines, and calls the first one the main line."""
+    reply = {
+        "covered": True,
+        "summary": "It halves.",
+        "evidence_lines": cited,
+        "main_line": cited[0],
+    }
+    monkeypatch.setattr(world.llm, "complete_json", lambda *args: json.dumps(reply))
+
+
+def test_the_moment_starts_at_the_window_jina_likes_best_and_repeats_do_not_ask_jina(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cite(world, monkeypatch, [3, 4, 15])
+    jina = WindowJina([0.1, 0.2, 0.9])
+    services = replace(world.services, jina=jina)
+    first = ask(services, VIDEO, QUESTION)
+    assert jina.calls[1] == (QUESTION, ["line 3 line 4", "line 4", "line 15"])
+    assert first.answer.start_line == 15
+    assert first.answer.moment is not None
+    assert first.answer.moment.start == 55  # line 15 starts at 60
+    assert [moment.start for moment in first.answer.also_at] == [12]
+
+    repeats = [ask(services, VIDEO, question) for question in (QUESTION, REWORDED)]
+    assert [repeat.cache.status for repeat in repeats] == ["exact", "semantic"]
+    assert all(repeat.answer == first.answer for repeat in repeats)
+    assert len(jina.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "error", [ProviderError("Jina: HTTP 500", 500), ProviderError("Jina: ReadTimeout")]
+)
+def test_a_failed_start_choice_uses_the_main_line_and_is_tried_once(
+    world: World, monkeypatch: pytest.MonkeyPatch, error: ProviderError
+) -> None:
+    cite(world, monkeypatch, [3, 4, 15])
+    jina = WindowJina(error)
+    services = replace(world.services, jina=jina)
+    first = ask(services, VIDEO, QUESTION)
+    assert first.answer.start_line is None
+    assert first.answer.moment is not None and first.answer.moment.start == 12
+    assert ask(services, VIDEO, QUESTION).answer == first.answer
+    assert len(jina.calls) == 2
+
+
+def test_one_cited_line_uses_the_main_line_without_asking_jina(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cite(world, monkeypatch, [15])
+    jina = WindowJina([1.0])
+    answer = ask(replace(world.services, jina=jina), VIDEO, QUESTION).answer
+    assert answer.start_line is None
+    assert answer.moment is not None and answer.moment.start == 60
+    assert len(jina.calls) == 1
 
 
 def test_an_unknown_video_and_an_empty_question_are_refused(world: World) -> None:

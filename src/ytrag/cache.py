@@ -141,9 +141,18 @@ class AnswerCache:
         lines = self._store.lines(key.video_id)
         if any(idx not in lines for idx in cited):
             return None
-        moment, also_at = resolve_moments(cited, main_line, lines)
-        evidence = tuple(lines[idx] for idx in cited)
-        return Answer(True, payload["summary"], key.language, moment, evidence, main_line, also_at)
+        start_line = payload.get("start_line")  # absent from answers stored before it existed
+        moment, also_at = resolve_moments(cited, main_line, lines, start_line)
+        return Answer(
+            covered=True,
+            summary=payload["summary"],
+            language=key.language,
+            moment=moment,
+            evidence=tuple(lines[idx] for idx in cited),
+            main_line=main_line,
+            also_at=also_at,
+            start_line=start_line,
+        )
 
     def save(
         self,
@@ -165,6 +174,7 @@ class AnswerCache:
             "summary": answer.summary,
             "evidence_lines": [line.idx for line in answer.evidence],
             "main_line": answer.main_line,
+            "start_line": answer.start_line,
         }
         point = PointStruct(id=_point_id(key, question), vector=question_vector, payload=payload)
         self._client.upsert(COLLECTION, points=[point])

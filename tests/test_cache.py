@@ -39,10 +39,21 @@ def index(store: ChunkStore, video_id: str, lines: dict[int, Line]) -> None:
     )
 
 
-def covered(cited: tuple[int, ...] = (50, 51, 200), main_line: int = 50) -> Answer:
-    moment, also_at = resolve_moments(list(cited), main_line, LINES)
+def covered(
+    cited: tuple[int, ...] = (50, 51, 200), main_line: int = 50, start_line: int | None = None
+) -> Answer:
+    moment, also_at = resolve_moments(list(cited), main_line, LINES, start_line)
     evidence = tuple(LINES[i] for i in cited)
-    return Answer(True, "It halves the array.", "en", moment, evidence, main_line, also_at)
+    return Answer(
+        True,
+        "It halves the array.",
+        "en",
+        moment,
+        evidence,
+        main_line,
+        also_at,
+        start_line=start_line,
+    )
 
 
 @pytest.fixture
@@ -171,6 +182,7 @@ def test_no_time_is_stored(cache: AnswerCache, client: QdrantClient) -> None:
         "summary",
         "evidence_lines",
         "main_line",
+        "start_line",
     }
     assert payload["evidence_lines"] == [50, 51, 200]
 
@@ -185,6 +197,31 @@ def test_a_hit_takes_its_times_from_the_transcript_stored_now(
     assert answer is not None and answer.moment is not None
     assert (answer.moment.start, answer.moment.end) == (462, 477)
     assert [moment.start for moment in answer.also_at] == [1550]
+
+
+def test_a_hit_starts_at_the_stored_start_line_with_todays_times(
+    cache: AnswerCache, client: QdrantClient, store: ChunkStore
+) -> None:
+    saved = covered(start_line=200)
+    cache.save(KEY, QUESTION, VECTOR, saved, "jina")
+    payload = client.scroll(COLLECTION)[0][0].payload
+    assert payload is not None and payload["start_line"] == 200
+    assert lookup(cache, KEY, QUESTION, VECTOR).answer == saved
+    later = {i: Line(i, line.start + 100, line.end + 100, line.text) for i, line in LINES.items()}
+    index(store, VIDEO, later)
+    answer = lookup(cache, KEY, QUESTION, VECTOR).answer
+    assert answer is not None and answer.moment is not None
+    assert answer.moment.start == 1545  # line 200 now starts at 1550
+    assert [moment.start for moment in answer.also_at] == [462]
+
+
+def test_an_answer_stored_before_start_lines_uses_the_main_line(
+    cache: AnswerCache, client: QdrantClient
+) -> None:
+    cache.save(KEY, QUESTION, VECTOR, covered(), "jina")
+    point = client.scroll(COLLECTION)[0][0]
+    client.delete_payload(COLLECTION, keys=["start_line"], points=[point.id])
+    assert lookup(cache, KEY, QUESTION, VECTOR).answer == covered()
 
 
 def test_a_cited_line_that_is_gone_makes_it_a_miss(cache: AnswerCache, store: ChunkStore) -> None:

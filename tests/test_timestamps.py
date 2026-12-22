@@ -3,7 +3,13 @@ from collections.abc import Collection, Sequence
 import pytest
 
 from ytrag.models import Line
-from ytrag.timestamps import Moment, pick_main_line, resolve_moments
+from ytrag.timestamps import (
+    Moment,
+    pick_main_line,
+    pick_start_line,
+    resolve_moments,
+    start_windows,
+)
 
 
 def lines(first: int, last: int, seconds: float = 5.0) -> dict[int, Line]:
@@ -86,6 +92,50 @@ def test_a_gap_over_the_limit_splits() -> None:
 def test_a_main_line_that_is_not_cited_is_refused() -> None:
     with pytest.raises(ValueError, match="12"):
         resolve_moments([10], 12, lines(10, 20))
+
+
+def test_a_window_holds_the_cited_lines_that_start_within_15_seconds() -> None:
+    cited = [Line(i, start, start + 4, "") for i, start in enumerate([0.0, 14.9, 15.0, 40.0])]
+    windows = start_windows(cited)
+    assert [[line.idx for line in window] for window in windows] == [[0, 1], [1, 2], [2], [3]]
+
+
+@pytest.mark.parametrize(
+    ("scores", "expected"),
+    [
+        ([0.1, 0.2, 0.9], 30),  # the best score, however far away
+        ([0.9, 0.1, 0.9], 10),  # equal: line 10 is nearer to the main line, 12, than line 30
+        ([0.5, 0.5, 0.5], 12),
+    ],
+)
+def test_the_start_line_is_the_first_line_of_the_best_window(
+    scores: list[float], expected: int
+) -> None:
+    allowed = lines(0, 40)
+    windows = start_windows([allowed[i] for i in (10, 12, 30)])
+    assert pick_start_line(windows, scores, allowed[12]) == expected
+
+
+def test_windows_equally_near_the_main_line_give_the_earlier_one() -> None:
+    allowed = lines(0, 40)
+    windows = start_windows([allowed[i] for i in (10, 20, 30)])
+    assert pick_start_line(windows, [0.9, 0.1, 0.9], allowed[20]) == 10
+
+
+def test_a_start_line_moves_the_moment_to_its_group() -> None:
+    moment, others = resolve_moments([10, 11, 12, 30, 31, 32], 10, lines(0, 40), start_line=30)
+    assert moment == Moment(145, 165, "2:25–2:45")  # line 30 starts at 150
+    assert others == (Moment(50, 65, "0:50–1:05"),)
+
+
+def test_a_start_line_never_gives_a_time_before_the_video() -> None:
+    moment, _ = resolve_moments([0, 1, 2], 1, lines(0, 5), start_line=0)
+    assert moment == Moment(0, 15, "0:00–0:15")
+
+
+def test_a_start_line_that_is_not_cited_is_refused() -> None:
+    with pytest.raises(ValueError, match="12"):
+        resolve_moments([10], 10, lines(10, 20), start_line=12)
 
 
 def test_video_longer_than_an_hour_shows_hours() -> None:

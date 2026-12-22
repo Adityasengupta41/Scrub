@@ -145,10 +145,11 @@ class Answer:
     language: Language
     moment: Moment | None  # None only when covered is False
     evidence: tuple[Line, ...]
-    main_line: int | None  # the line `moment` was chosen by; None only when not covered
+    main_line: int | None  # from pick_main_line; None only when not covered
     also_at: tuple[Moment, ...]  # other places the evidence points to, in video order
     # The LLM claimed an answer but gave no valid evidence, so another try may do better.
     unproven: bool = False
+    start_line: int | None = None  # the line `moment` starts at; None: it was chosen by main_line
 
 
 def not_covered(language: Language, *, unproven: bool = False) -> Answer:

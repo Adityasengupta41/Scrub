@@ -4,7 +4,7 @@ import logging
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import httpx
@@ -13,13 +13,21 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 
 from ytrag.answer import PROMPT_VERSION, Answer, JsonLLM, answer_question
 from ytrag.cache import AnswerCache, CacheKey, Lookup
-from ytrag.clients import TIMEOUT_S, CloudflareEmbedder, GroqLLM, JinaReranker, Reranker
+from ytrag.clients import (
+    TIMEOUT_S,
+    CloudflareEmbedder,
+    GroqLLM,
+    JinaReranker,
+    ProviderError,
+    Reranker,
+)
 from ytrag.config import Settings
 from ytrag.history import HistoryStore
 from ytrag.ingest import Embedder
 from ytrag.retrieval import RerankedBy, embed_question, rerank_hits, search_with_vector
 from ytrag.store import ChunkStore, StoredVideo, open_client
 from ytrag.text import Language, detect_language
+from ytrag.timestamps import pick_start_line, resolve_moments, start_windows
 from ytrag.transcript import TranscriptLister
 
 logger = logging.getLogger(__name__)
@@ -109,6 +117,27 @@ def _cache_key(video_id: str, video: StoredVideo, language: Language) -> CacheKe
     )
 
 
+def _with_best_start(question: str, answer: Answer, jina: Reranker) -> Answer:
+    """Start the moment at the cited lines that Jina finds closest to the question.
+
+    The answer is unchanged if there is no choice to make or Jina fails. Jina is tried only once,
+    because the answer is ready and the student is waiting.
+    """
+    main_line = next((line for line in answer.evidence if line.idx == answer.main_line), None)
+    if main_line is None or len(answer.evidence) < 2:
+        return answer
+    windows = start_windows(answer.evidence)
+    try:
+        scores = jina.rerank(question, [" ".join(line.text for line in w) for w in windows])
+    except ProviderError as exc:
+        logger.warning("The moment starts by the main line: %s", exc)
+        return answer
+    start_line = pick_start_line(windows, scores, main_line)
+    lines = {line.idx: line for line in answer.evidence}
+    moment, also_at = resolve_moments(list(lines), main_line.idx, lines, start_line)
+    return replace(answer, moment=moment, also_at=also_at, start_line=start_line)
+
+
 def _allow() -> None:
     pass
 
@@ -161,6 +190,8 @@ def _ask(
         found = rerank_hits(question, hits, jina=services.jina)
     with _timed(timings_ms, "llm"):
         answer = answer_question(question, key.language, found.hits, llm=services.llm)
+    if found.reranked_by == "jina":  # otherwise Jina has just failed
+        answer = _with_best_start(question, answer, services.jina)
     try:
         services.cache.save(key, question, vector, answer, found.reranked_by)
     except QDRANT_ERRORS as exc:
