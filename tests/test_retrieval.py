@@ -257,13 +257,12 @@ def test_retrieve_reranks_hybrid_candidates_from_this_video_only(store: ChunkSto
     index(store, OTHER, [("c99 array", NEAR)])
     jina = ScriptedReranker(None)
 
-    result = retrieve(VIDEO, "array", store=store, embedder=FakeEmbedder(), jina=jina)
+    result = retrieve(VIDEO, "array", NEAR, store=store, jina=jina)
 
     assert result.reranked_by == "jina"
     assert len(result.hits) == 5
     assert {hit.video_id for hit in result.hits} == {VIDEO}
     assert all(hit.text != "c99 array" for hit in result.hits)
-    assert result.question_vector == NEAR
     assert jina.calls == 1
 
 

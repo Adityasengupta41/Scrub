@@ -16,6 +16,9 @@ from ytrag.timestamps import Moment, pick_main_line, resolve_moments
 
 logger = logging.getLogger(__name__)
 
+# Raise this when the prompt, schema, LLM or retrieval settings change, so that answers cached
+# before the change are not reused.
+PROMPT_VERSION = 1
 MAX_PROMPT_TOKENS = 3500
 # Matches text in square brackets first, so a slice such as a[10:20] is not taken for a time.
 BRACKETS_OR_CLOCK = re.compile(r"\[[^\]]*\]|\b\d{1,2}:\d{2}(?::\d{2})?\b")

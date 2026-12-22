@@ -9,8 +9,9 @@ The flow in `service.ask()`:
 ```
 question
   → detect language               code
+  → exact cache match             Qdrant   hit: return now, no embedding or LLM call
   → embed question                Cloudflare
-  → cache lookup                  Qdrant   hit: return now, no LLM call
+  → similar cache match           Qdrant   hit: return now, no LLM call
   → hybrid search, top 20         Qdrant
   → rerank, top 5                 Jina     best score too low: "not covered", no LLM call
   → summary + line numbers        Groq     the only LLM call

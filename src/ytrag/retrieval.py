@@ -24,7 +24,6 @@ class EmptyQuestion(ValueError):
 @dataclass(frozen=True)
 class SearchResult:
     hits: list[Hit]
-    # Kept so the semantic cache can reuse it without a second embedding call.
     question_vector: list[float]
 
 
@@ -35,11 +34,27 @@ class Reranked:
     reranked_by: RerankedBy
 
 
-@dataclass(frozen=True)
-class Retrieved:
-    hits: list[Hit]
-    reranked_by: RerankedBy
-    question_vector: list[float]
+def embed_question(question: str, embedder: Embedder) -> list[float]:
+    if not question.strip():
+        raise EmptyQuestion("The question is empty.")
+    return embedder.embed([question])[0]
+
+
+def search_with_vector(
+    video_id: str,
+    question: str,
+    question_vector: list[float],
+    mode: SearchMode,
+    limit: int = CANDIDATES,
+    *,
+    store: ChunkStore,
+) -> list[Hit]:
+    indices, _ = sparse_vector(question)
+    if mode == "dense" or (mode == "hybrid" and not indices):
+        return store.search_dense(video_id, question_vector, limit)
+    if mode == "sparse":
+        return store.search_sparse(video_id, indices, limit) if indices else []
+    return store.search_hybrid(video_id, question_vector, indices, limit)
 
 
 def search(
@@ -53,17 +68,9 @@ def search(
 ) -> SearchResult:
     if mode not in SEARCH_MODES:
         raise ValueError(f"Unknown search mode {mode!r}; use one of {', '.join(SEARCH_MODES)}")
-    if not question.strip():
-        raise EmptyQuestion("The question is empty.")
-    dense = embedder.embed([question])[0]
-    indices, _ = sparse_vector(question)
-    if mode == "dense" or (mode == "hybrid" and not indices):
-        hits = store.search_dense(video_id, dense, limit)
-    elif mode == "sparse":
-        hits = store.search_sparse(video_id, indices, limit) if indices else []
-    else:
-        hits = store.search_hybrid(video_id, dense, indices, limit)
-    return SearchResult(hits, dense)
+    vector = embed_question(question, embedder)
+    hits = search_with_vector(video_id, question, vector, mode, limit, store=store)
+    return SearchResult(hits, vector)
 
 
 def _fails_again(exc: ProviderError) -> bool:
@@ -107,12 +114,11 @@ def rerank_hits(
 def retrieve(
     video_id: str,
     question: str,
+    question_vector: list[float],
     *,
     store: ChunkStore,
-    embedder: Embedder,
     jina: Reranker,
-) -> Retrieved:
-    """Hybrid top 20, reranked, top 5."""
-    found = search(video_id, question, "hybrid", CANDIDATES, store=store, embedder=embedder)
-    reranked = rerank_hits(question, found.hits, jina=jina)
-    return Retrieved(reranked.hits, reranked.reranked_by, found.question_vector)
+) -> Reranked:
+    """Hybrid top 20, reranked, top 5. The caller embeds, as the cache needs the vector first."""
+    hits = search_with_vector(video_id, question, question_vector, "hybrid", store=store)
+    return rerank_hits(question, hits, jina=jina)

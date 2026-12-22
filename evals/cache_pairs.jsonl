@@ -1,0 +1,30 @@
+{"id": "s01", "a": "What does the continue keyword do inside a loop?", "b": "What is the use of continue in a loop?", "same": true, "human_checked": true}
+{"id": "s02", "a": "How do I write a function that accepts any number of arguments?", "b": "How can a function take a variable number of arguments?", "same": true, "human_checked": true}
+{"id": "s03", "a": "When merging two sorted arrays, which pointer moves forward after each comparison?", "b": "After each comparison, which pointer do we move while merging two sorted arrays?", "same": true, "human_checked": true}
+{"id": "s04", "a": "Why does the chatbot forget my name?", "b": "Why can't the chatbot remember my name?", "same": true, "human_checked": true}
+{"id": "s05", "a": "list ka last element kaise nikalte hain?", "b": "list ke last element ko kaise access karte hain?", "same": true, "human_checked": true}
+{"id": "s06", "a": "sliding window pattern ko kaise pehchante hain?", "b": "kaise pata chalega ki question sliding window ka hai?", "same": true, "human_checked": true}
+{"id": "s07", "a": "ek function se do values ek saath kaise return karte hain?", "b": "function se ek saath do values return kaise kare?", "same": true, "human_checked": true}
+{"id": "s08", "a": "sliding window kya hota hai?", "b": "sliding window ka matlab kya hai?", "same": true, "human_checked": true}
+{"id": "s09", "a": "सब एरे क्या होता है?", "b": "सब एरे का मतलब क्या है?", "same": true, "human_checked": true}
+{"id": "s10", "a": "फाइल खोलते समय with का इस्तेमाल क्यों करते हैं?", "b": "फाइल ओपन करते समय with क्यों लगाते हैं?", "same": true, "human_checked": true}
+{"id": "s11", "a": "টাপল আর লিস্টের মধ্যে পার্থক্য কী?", "b": "লিস্ট ও টাপলের পার্থক্য কী?", "same": true, "human_checked": true}
+{"id": "s12", "a": "API কলের স্ট্যাটাস কোড 200 মানে কী?", "b": "স্ট্যাটাস কোড 200 বলতে কী বোঝায়?", "same": true, "human_checked": true}
+{"id": "s13", "a": "dictionary te notun key kivabe add kore?", "b": "kivabe dictionary te ekta notun key add korbo?", "same": true, "human_checked": true}
+{"id": "s14", "a": "class er constructor mane ki?", "b": "constructor mane ki class er moddhe?", "same": true, "human_checked": true}
+{"id": "s15", "a": "duto sorted array kivabe merge kore?", "b": "duto sorted array merge korar niyom ta bolo", "same": true, "human_checked": true}
+{"id": "d01", "a": "What is the best case time complexity of binary search?", "b": "What is the worst case time complexity of binary search?", "same": false, "human_checked": true}
+{"id": "d02", "a": "What is the time complexity of merging two sorted arrays?", "b": "What is the space complexity of merging two sorted arrays?", "same": false, "human_checked": true}
+{"id": "d03", "a": "How do I convert a list to a tuple?", "b": "How do I convert a tuple to a list?", "same": false, "human_checked": true}
+{"id": "d04", "a": "What does the continue keyword do inside a loop?", "b": "What does the break keyword do inside a loop?", "same": false, "human_checked": true}
+{"id": "d05", "a": "How do I add a key to a dictionary?", "b": "How do I add a value to a set?", "same": false, "human_checked": true}
+{"id": "d06", "a": "list ka first element kaise nikalte hain?", "b": "list ka last element kaise nikalte hain?", "same": false, "human_checked": true}
+{"id": "d07", "a": "sliding window kab use karte hain?", "b": "sliding window kab use nahi karte hain?", "same": false, "human_checked": true}
+{"id": "d08", "a": "high pointer array ke bahar chala jaye to kya hota hai?", "b": "low pointer array ke bahar chala jaye to kya hota hai?", "same": false, "human_checked": true}
+{"id": "d09", "a": "agar array mein saare numbers negative ho to kya karna hai?", "b": "agar array mein saare numbers positive ho to kya karna hai?", "same": false, "human_checked": true}
+{"id": "d10", "a": "टाइप हिंट क्या होता है?", "b": "टाइप हिंट क्यों लिखते हैं?", "same": false, "human_checked": true}
+{"id": "d11", "a": "for लूप कैसे काम करता है?", "b": "while लूप कैसे काम करता है?", "same": false, "human_checked": true}
+{"id": "d12", "a": "স্ট্যাটাস কোড 200 মানে কী?", "b": "স্ট্যাটাস কোড 404 মানে কী?", "same": false, "human_checked": true}
+{"id": "d13", "a": "উইন্ডোর বাম দিক কখন সরাতে হয়?", "b": "উইন্ডোর ডান দিক কখন সরাতে হয়?", "same": false, "human_checked": true}
+{"id": "d14", "a": "class er constructor mane ki?", "b": "class er object mane ki?", "same": false, "human_checked": true}
+{"id": "d15", "a": "fixed window kivabe kaj kore?", "b": "variable window kivabe kaj kore?", "same": false, "human_checked": true}

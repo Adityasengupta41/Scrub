@@ -1,0 +1,11 @@
+{"id": "u01", "a": "What is a stack used for?", "b": "What is a queue used for?", "same": false, "human_checked": true}
+{"id": "u02", "a": "How does BFS traverse a graph?", "b": "How does DFS traverse a graph?", "same": false, "human_checked": true}
+{"id": "u03", "a": "linked list ka head kaise update karte hain?", "b": "linked list ka tail kaise update karte hain?", "same": false, "human_checked": true}
+{"id": "u04", "a": "inorder traversal kaise karte hain?", "b": "preorder traversal kaise karte hain?", "same": false, "human_checked": true}
+{"id": "u05", "a": "रिकर्शन में मेमोरी कितनी लगती है?", "b": "इटरेशन में मेमोरी कितनी लगती है?", "same": false, "human_checked": true}
+{"id": "u06", "a": "मैट्रिक्स की हर रो का योग कैसे निकालते हैं?", "b": "मैट्रिक्स के हर कॉलम का योग कैसे निकालते हैं?", "same": false, "human_checked": true}
+{"id": "u07", "a": "কম্পাইলার কীভাবে কাজ করে?", "b": "ইন্টারপ্রেটার কীভাবে কাজ করে?", "same": false, "human_checked": true}
+{"id": "u08", "a": "ট্রি-তে প্যারেন্ট নোড কীভাবে খুঁজে বের করব?", "b": "ট্রি-তে চাইল্ড নোড কীভাবে খুঁজে বের করব?", "same": false, "human_checked": true}
+{"id": "u09", "a": "string ke integer e kivabe convert kore?", "b": "string ke float e kivabe convert kore?", "same": false, "human_checked": true}
+{"id": "u10", "a": "GET request kokhon use korbo?", "b": "POST request kokhon use korbo?", "same": false, "human_checked": true}
+{"id": "u11", "a": "How do I convert an int to a float?", "b": "How do I convert a float to an int?", "same": false, "human_checked": true}

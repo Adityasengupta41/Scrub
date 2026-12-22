@@ -31,6 +31,7 @@ from ytrag.models import Chunk, Line, VideoInfo
 COLLECTION = "ytrag_chunks"
 LOCAL_PATH = "./qdrant_data"
 UPSERT_BATCH = 64
+SCROLL_PAGE = 256
 # Fixed so the same video and chunk always get the same point ID, on any machine.
 POINT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "ytrag/chunks")
 
@@ -98,6 +99,13 @@ class Hit:
     lines: tuple[Line, ...] = ()
 
 
+def _lines(payload: dict) -> tuple[Line, ...]:
+    return tuple(
+        Line(int(line["idx"]), float(line["start"]), float(line["end"]), str(line["text"]))
+        for line in payload["lines"]
+    )
+
+
 def _hit(point: ScoredPoint) -> Hit:
     # Every field is written by _payload; a missing one is a broken index, so fail loudly
     # instead of inventing a time.
@@ -109,10 +117,7 @@ def _hit(point: ScoredPoint) -> Hit:
         end=float(payload["end"]),
         text=str(payload["text"]),
         score=point.score,
-        lines=tuple(
-            Line(int(line["idx"]), float(line["start"]), float(line["end"]), str(line["text"]))
-            for line in payload["lines"]
-        ),
+        lines=_lines(payload),
     )
 
 
@@ -179,6 +184,23 @@ class ChunkStore:
 
     def count(self, video_id: str) -> int:
         return self._client.count(COLLECTION, count_filter=_video_filter(video_id)).count
+
+    def lines(self, video_id: str) -> dict[int, Line]:
+        """The video's whole stored transcript, by line number."""
+        lines: dict[int, Line] = {}
+        offset = None
+        while True:
+            records, offset = self._client.scroll(
+                COLLECTION,
+                scroll_filter=_video_filter(video_id),
+                limit=SCROLL_PAGE,
+                offset=offset,
+                with_payload=["lines"],
+            )
+            for record in records:
+                lines.update((line.idx, line) for line in _lines(record.payload or {}))
+            if offset is None:
+                return lines
 
     def delete_video(self, video_id: str) -> None:
         self._client.delete(

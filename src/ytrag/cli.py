@@ -2,6 +2,7 @@
 
 import argparse
 import io
+import logging
 import sys
 import time
 from collections.abc import Callable
@@ -13,16 +14,33 @@ import httpx
 from qdrant_client import QdrantClient
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
-from ytrag.answer import Answer, answer_question
-from ytrag.clients import TIMEOUT_S, CloudflareEmbedder, GroqLLM, JinaReranker, ProviderError
+from ytrag.answer import PROMPT_VERSION, Answer, JsonLLM, answer_question
+from ytrag.cache import AnswerCache, CacheKey, Lookup
+from ytrag.clients import (
+    TIMEOUT_S,
+    CloudflareEmbedder,
+    GroqLLM,
+    JinaReranker,
+    ProviderError,
+    Reranker,
+)
 from ytrag.config import ConfigError, Settings, load_settings
-from ytrag.ingest import ingest
-from ytrag.retrieval import SEARCH_MODES, EmptyQuestion, SearchMode, retrieve
+from ytrag.ingest import Embedder, ingest
+from ytrag.retrieval import (
+    SEARCH_MODES,
+    EmptyQuestion,
+    RerankedBy,
+    SearchMode,
+    embed_question,
+    retrieve,
+)
 from ytrag.retrieval import search as run_search
-from ytrag.store import ChunkStore, StoreError, open_client
+from ytrag.store import ChunkStore, StoredVideo, StoreError, open_client
 from ytrag.text import detect_language
 from ytrag.timestamps import clock
 from ytrag.transcript import TranscriptError, fetch_lines, fetch_video_info, parse_video_id
+
+logger = logging.getLogger(__name__)
 
 Status = Literal["OK", "FAIL", "SKIPPED"]
 
@@ -232,6 +250,57 @@ def print_answer(video_id: str, answer: Answer) -> None:
         print(f"  [L{line.idx}] {clock(line.start)}  {line.text}")
 
 
+def print_cache(cache: Lookup) -> None:
+    if cache.status == "miss":
+        nearest = "none" if cache.similarity is None else f"{cache.similarity:.3f}"
+        print(f"Cache:    miss (nearest similarity: {nearest})")
+    else:
+        print(f"Cache:    {cache.status} (similarity: {cache.similarity:.3f})")
+
+
+@dataclass(frozen=True)
+class Asked:
+    answer: Answer
+    cache: Lookup
+    reranked_by: RerankedBy | None  # None when the answer came from the cache
+
+
+def cache_key(video_id: str, video: StoredVideo, question: str) -> CacheKey:
+    return CacheKey(
+        video_id=video_id,
+        language=detect_language(question),
+        index_version=video.index_version or 0,  # 0: stored without a version
+        prompt_version=PROMPT_VERSION,
+        caption_language=video.language or "unknown",
+    )
+
+
+def answer_with_cache(
+    question: str,
+    key: CacheKey,
+    *,
+    cache: AnswerCache,
+    store: ChunkStore,
+    embedder: Embedder,
+    jina: Reranker,
+    llm: JsonLLM,
+) -> Asked:
+    exact = cache.find_exact(key, question)
+    if exact is not None:
+        return Asked(exact.answer, exact, None)
+    vector = embed_question(question, embedder)
+    cached = cache.find_similar(key, question, vector)
+    if cached.answer is not None:
+        return Asked(cached.answer, cached, None)
+    found = retrieve(key.video_id, question, vector, store=store, jina=jina)
+    answer = answer_question(question, key.language, found.hits, llm=llm)
+    try:
+        cache.save(key, question, vector, answer, found.reranked_by)
+    except (UnexpectedResponse, ResponseHandlingException) as exc:
+        logger.warning("The answer could not be cached: %s", type(exc).__name__)
+    return Asked(answer, cached, found.reranked_by)
+
+
 def ask(url: str, question: str) -> int:
     try:
         video_id = parse_video_id(url)
@@ -249,23 +318,24 @@ def ask(url: str, question: str) -> int:
     try:
         store = ChunkStore(client)
         store.ensure_collection()
-        if store.stored_video(video_id) is None:
+        video = store.stored_video(video_id)
+        if video is None:
             print(f"Error: {video_id} is not indexed. Run: ytrag add {video_id}")
             return 1
+        cache = AnswerCache(client, store)
+        cache.ensure_collection()
         with httpx.Client(timeout=TIMEOUT_S) as http:
-            found = retrieve(
-                video_id,
+            started = time.perf_counter()
+            asked = answer_with_cache(
                 question,
+                cache_key(video_id, video, question),
+                cache=cache,
                 store=store,
                 embedder=CloudflareEmbedder(*embedder_keys, settings.embed_model, http),
                 jina=JinaReranker(jina_key, settings.rerank_model, http),
-            )
-            answer = answer_question(
-                question,
-                detect_language(question),
-                found.hits,
                 llm=GroqLLM(groq_key, settings.llm_model, http),
             )
+            seconds = time.perf_counter() - started
     except (EmptyQuestion, ProviderError) as exc:
         print(f"Error: {exc}")
         return 1
@@ -274,9 +344,11 @@ def ask(url: str, question: str) -> int:
         return 1
     finally:
         client.close()
-    if found.reranked_by == "none":
+    if asked.reranked_by == "none":
         print("Warning:  Jina reranking was not used, so the evidence may be weaker.")
-    print_answer(video_id, answer)
+    print_answer(video_id, asked.answer)
+    print_cache(asked.cache)
+    print(f"Took:     {seconds:.2f} s")
     return 0
 
 
