@@ -58,6 +58,24 @@ def test_moment_is_the_group_around_the_main_line_and_others_are_in_video_order(
     assert others == (Moment(5, 5, "0:05"), Moment(200, 200, "3:20"))
 
 
+@pytest.mark.parametrize(
+    ("main_line", "expected"),
+    [
+        (10, Moment(100, 160, "1:40–2:40")),  # never before the group
+        (12, Moment(115, 160, "1:55–2:40")),  # line 12 starts at 120
+        (15, Moment(145, 160, "2:25–2:40")),
+    ],
+)
+def test_a_moment_starts_5_seconds_before_the_main_line(main_line: int, expected: Moment) -> None:
+    moment, _ = resolve_moments(list(range(10, 16)), main_line, lines(0, 20, seconds=10.0))
+    assert moment == expected
+
+
+def test_a_short_group_stays_a_single_time_with_a_later_main_line() -> None:
+    moment, _ = resolve_moments([10, 11, 12], 12, lines(0, 20, seconds=3.0))
+    assert moment == Moment(31, 31, "0:31")
+
+
 def test_a_gap_over_the_limit_splits() -> None:
     # A gap of 2 stays together (10, 12); a gap of 3 splits (12, 15).
     moment, others = resolve_moments([10, 12, 15], 10, lines(10, 20))

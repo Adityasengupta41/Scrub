@@ -159,6 +159,43 @@ def test_a_slice_in_square_brackets_is_not_a_time(summary: str, shown: str) -> N
     assert answer.summary == shown
 
 
+@pytest.mark.parametrize(
+    ("summary", "shown"),
+    [
+        ("It halves (line 411). Then it stops.", "It halves. Then it stops."),
+        ("It halves (lines 411-412), then stops.", "It halves, then stops."),
+        ("It halves (L411) and stops (L411-L412).", "It halves and stops."),
+        ("It halves [L411], then stops (L410, L412).", "It halves, then stops."),
+        ("It halves (line 410, line 412).", "It halves."),
+        ("As stated in line 411, it halves.", "As stated, it halves."),
+        ("Lines 410, 411 and 412 say it halves.", "say it halves."),
+        ("L411 says it halves.", "says it halves."),
+        ("Line 411 and 5 arrays.", "and 5 arrays."),
+        # Not transcript lines that were sent, or not line numbers at all.
+        ("The bug is on line 5 of the code.", "The bug is on line 5 of the code."),
+        ("L1 and L2 caches, a[411], 411 lines.", "L1 and L2 caches, a[411], 411 lines."),
+        ("The pipeline 411 runs offline.", "The pipeline 411 runs offline."),
+    ],
+)
+def test_line_references_are_removed_from_the_summary(summary: str, shown: str) -> None:
+    answer = answer_question("q", "en", [hit(410)], llm=FakeLLM(reply(summary=summary)))
+    assert answer.summary == shown
+
+
+def test_hindi_and_bengali_line_references_are_removed() -> None:
+    for language, summary, shown in (
+        ("hi", f"{HINDI} (लाइन 411)।", f"{HINDI}।"),
+        ("bn", f"{BENGALI} (লাইন 411-412)।", f"{BENGALI}।"),
+    ):
+        answer = answer_question("q", language, [hit(410)], llm=FakeLLM(reply(summary=summary)))
+        assert answer.summary == shown
+
+
+def test_a_summary_of_only_line_references_is_not_an_answer() -> None:
+    llm = FakeLLM(reply(summary="(lines 411-412)"))
+    assert not answer_question("q", "en", [hit(410)], llm=llm).covered
+
+
 def test_the_moment_is_the_group_with_the_main_line() -> None:
     hits = [hit(300), hit(100), hit(200)]
     llm = FakeLLM(reply(cited=(100, 101, 102, 103, 200, 300), main_line=200))

@@ -235,6 +235,12 @@ def _groq_error(exc: groq.APIError) -> ProviderError:
     return ProviderError(f"Groq: HTTP {exc.status_code}{suffix}", status_code=exc.status_code)
 
 
+@dataclass(frozen=True)
+class GroqReply:
+    text: str
+    total_tokens: int | None  # None if the reply had no usage
+
+
 class GroqLLM:
     def __init__(self, api_key: str, model: str, http: httpx.Client) -> None:
         # No automatic retries: the free plan allows 100 requests a day for everyone together.
@@ -244,7 +250,12 @@ class GroqLLM:
         self._model = model
 
     def complete_json(self, system: str, user: str, schema: dict[str, object]) -> str:
-        """One request. Returns JSON text that Groq's strict mode made to follow the schema."""
+        return self.complete_json_with_usage(system, user, schema).text
+
+    def complete_json_with_usage(
+        self, system: str, user: str, schema: dict[str, object]
+    ) -> GroqReply:
+        """One request. The text is JSON that Groq's strict mode made to follow the schema."""
         try:
             reply = self._client.chat.completions.create(
                 model=self._model,
@@ -278,4 +289,5 @@ class GroqLLM:
             raise ProviderError("Groq: reply was cut off before it finished")
         if not choice.message.content:
             raise ProviderError("Groq: reply was empty")
-        return choice.message.content
+        tokens = reply.usage.total_tokens if reply.usage is not None else None
+        return GroqReply(choice.message.content, tokens)

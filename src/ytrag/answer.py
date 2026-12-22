@@ -2,7 +2,7 @@
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -16,12 +16,29 @@ from ytrag.timestamps import Moment, pick_main_line, resolve_moments
 
 logger = logging.getLogger(__name__)
 
-# Raise this when the prompt, schema, LLM or retrieval settings change, so that answers cached
-# before the change are not reused.
-PROMPT_VERSION = 1
+# Raise this when the prompt, schema, LLM, retrieval settings or summary cleaning change, so that
+# answers cached before the change are not reused.
+PROMPT_VERSION = 2
 MAX_PROMPT_TOKENS = 3500
 # Matches text in square brackets first, so a slice such as a[10:20] is not taken for a time.
 BRACKETS_OR_CLOCK = re.compile(r"\[[^\]]*\]|\b\d{1,2}:\d{2}(?::\d{2})?\b")
+_DASH = r"\s*[-\u2013\u2014]\s*"
+_LINE_REFERENCE = "|".join(
+    [
+        # Only "lines" takes a list: in "line 40 and 5 arrays" the 5 is not a line number.
+        rf"(?<![-\w])[Ll]ines\s+L?\d+(?:(?:{_DASH}|\s*[,&]\s*|\s*,?\s*(?:and|to|aur|ebong)\s+)L?\d+)*",
+        rf"(?<![-\w])[Ll]ine\s+L?\d+(?:{_DASH}L?\d+)?",
+        rf"(?:लाइन|पंक्ति|লাইন)\s+L?\d+(?:{_DASH}L?\d+)?",
+        # Two digits at least, because L1 and L2 are also caches and norms.
+        rf"\bL\d{{2,}}(?:(?:{_DASH}|\s*,\s*)L?\d+)*",
+    ]
+)
+# In brackets, such as "(line 40)" and "[L40]", or in the sentence, such as "in line 40".
+LINE_REFERENCE = re.compile(
+    rf"\s*[(\[]\s*(?:see\s+)?(?:{_LINE_REFERENCE})(?:\s*[,;]\s*(?:{_LINE_REFERENCE}))*\s*[)\]]"
+    rf"|\s*\[L\d+\]"
+    rf"|\s*(?:\b(?:in|on|at|from|see)\s+)?(?:{_LINE_REFERENCE})(?!\w)"
+)
 
 NOT_COVERED: dict[Language, str] = {
     "en": "Not covered in this video.",
@@ -154,6 +171,22 @@ def _without_clock_text(summary: str) -> str:
     return re.sub(r" {2,}", " ", cleaned).strip()
 
 
+def _without_line_references(summary: str, allowed: Collection[int]) -> str:
+    """Remove mentions of the transcript lines that were sent, which mean nothing to a student.
+
+    Other numbers stay: "line 5" may be about the code that the video explains.
+    """
+
+    def remove_if_sent(match: re.Match[str]) -> str:
+        numbers = (int(number) for number in re.findall(r"\d+", match[0]))
+        return "" if any(number in allowed for number in numbers) else match[0]
+
+    cleaned = LINE_REFERENCE.sub(remove_if_sent, summary)
+    if cleaned != summary:
+        logger.warning("Removed line references from a summary")
+    return cleaned.strip()
+
+
 def _prompt(question: str, language: Language, hits: Sequence[Hit], correction: str) -> Prompt:
     # Neighbouring chunks overlap, so keying by line number also removes repeated lines.
     allowed = {line.idx: line for hit in hits for line in hit.lines}
@@ -207,7 +240,7 @@ def _ask_once(prompt: Prompt, language: Language, llm: JsonLLM) -> Answer:
     )
     if not reply.covered:
         return not_covered(language)
-    summary = _without_clock_text(reply.summary)
+    summary = _without_clock_text(_without_line_references(reply.summary, prompt.allowed))
     if main_line is None or not summary:
         logger.warning("The LLM claimed an answer without valid evidence or without a summary")
         return not_covered(language, unproven=True)

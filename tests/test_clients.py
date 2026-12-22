@@ -318,6 +318,16 @@ def test_groq_sends_a_strict_schema_and_returns_the_text() -> None:
     assert llm.complete_json("rules", "question", SCHEMA) == '{"a": 1}'
 
 
+@pytest.mark.parametrize(
+    ("usage", "tokens"),
+    [({"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}, 10), (None, None)],
+)
+def test_groq_reports_the_tokens_used(usage: dict | None, tokens: int | None) -> None:
+    body = {**json.loads(groq_reply("{}").content), "usage": usage}
+    llm = GroqLLM(GROQ_KEY, "m", make_http(lambda request: httpx.Response(200, json=body)))
+    assert llm.complete_json_with_usage("s", "u", SCHEMA).total_tokens == tokens
+
+
 @pytest.mark.parametrize("status", [400, 401, 429, 500])
 def test_groq_http_errors_are_not_retried_and_hide_the_key(status: int) -> None:
     calls: list[int] = []

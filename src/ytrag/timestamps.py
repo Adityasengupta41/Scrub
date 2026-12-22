@@ -7,6 +7,7 @@ from ytrag.models import Line
 
 MAX_GAP = 2  # cited lines at most this far apart belong to one moment
 POINT_IF_UNDER_S = 10  # a shorter range is shown as a single time
+LEAD_S = 5  # start this long before the main line, so its first words are not missed
 
 
 @dataclass(frozen=True)
@@ -22,7 +23,7 @@ def clock(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
-def _groups(cited: list[int], allowed: dict[int, Line]) -> list[list[int]]:
+def cited_groups(cited: list[int], allowed: dict[int, Line]) -> list[list[int]]:
     """Valid cited line numbers, in order, split where the gap is over MAX_GAP."""
     groups: list[list[int]] = []
     for i in sorted({i for i in cited if i in allowed}):
@@ -33,9 +34,11 @@ def _groups(cited: list[int], allowed: dict[int, Line]) -> list[list[int]]:
     return groups
 
 
-def _moment(group: list[int], allowed: dict[int, Line]) -> Moment:
-    start, end = int(allowed[group[0]].start), int(allowed[group[-1]].end)
-    if end - start < POINT_IF_UNDER_S:
+def _moment(group: list[int], allowed: dict[int, Line], main_line: int | None = None) -> Moment:
+    """The group's time range. With a main line in it, the range starts just before that line."""
+    first, end = int(allowed[group[0]].start), int(allowed[group[-1]].end)
+    start = first if main_line is None else max(first, int(allowed[main_line].start - LEAD_S))
+    if end - first < POINT_IF_UNDER_S:
         return Moment(start, start, clock(start))
     return Moment(start, end, f"{clock(start)}–{clock(end)}")
 
@@ -53,7 +56,7 @@ def pick_main_line(
     line of the group that overlaps the highest-ranked chunk, then the larger group, then the
     earlier one. None means no cited line is valid.
     """
-    groups = _groups(cited, allowed)
+    groups = cited_groups(cited, allowed)
     if not groups:
         return None
     if any(main_line in group for group in groups):
@@ -74,9 +77,9 @@ def resolve_moments(
     `main_line` comes from pick_main_line. Needs no chunk ranking, so a stored answer can be
     turned back into the same moments from its line numbers alone.
     """
-    groups = _groups(cited, allowed)
+    groups = cited_groups(cited, allowed)
     main = next((group for group in groups if main_line in group), None)
     if main is None:
         raise ValueError(f"Main line {main_line} is not a valid cited line")
     others = tuple(_moment(group, allowed) for group in groups if group is not main)
-    return _moment(main, allowed), others
+    return _moment(main, allowed, main_line), others
