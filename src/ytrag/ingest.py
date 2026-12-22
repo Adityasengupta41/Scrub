@@ -44,7 +44,7 @@ def _ignore_progress(stage: Stage) -> None:
     pass
 
 
-def _is_current(stored: StoredVideo, language: str | None) -> bool:
+def is_current(stored: StoredVideo, language: str | None = None) -> bool:
     """Stored with this INDEX_VERSION and, if a language is asked for, in that language."""
     if stored.index_version != INDEX_VERSION:
         return False
@@ -90,7 +90,7 @@ def ingest(
     video_id = parse_video_id(url)
     store.ensure_collection()
     stored = store.stored_video(video_id)
-    if stored is not None and _is_current(stored, language):
+    if stored is not None and is_current(stored, language):
         on_progress("ready")
         return IngestResult(
             video_id,

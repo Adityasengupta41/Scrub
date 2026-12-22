@@ -2,6 +2,7 @@
 
 import logging
 import math
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,6 +24,10 @@ RETRY_WAITS_S = (2.0, 4.0, 8.0)
 MAX_COMPLETION_TOKENS = 1024
 
 
+# Groq says "tokens per day (TPD)"; Cloudflare says "daily free allocation".
+DAILY = re.compile(r"\bper day\b|\bdaily\b", re.IGNORECASE)
+
+
 class ProviderError(Exception):
     """A provider call failed or replied in an unexpected shape. Never contains a key."""
 
@@ -33,6 +38,11 @@ class ProviderError(Exception):
     @property
     def retryable(self) -> bool:
         return self.status_code is not None and (self.status_code == 429 or self.status_code >= 500)
+
+    @property
+    def daily_limit(self) -> bool:
+        """The day's free quota is used up, so waiting a minute will not help."""
+        return self.status_code == 429 and DAILY.search(str(self)) is not None
 
 
 def _error_detail(response: httpx.Response) -> str:

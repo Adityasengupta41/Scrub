@@ -109,16 +109,3 @@ def rerank_hits(
     if scores is None:
         return Reranked(hits[:keep], "none")
     return Reranked(_by_score(hits, scores, keep), "jina")
-
-
-def retrieve(
-    video_id: str,
-    question: str,
-    question_vector: list[float],
-    *,
-    store: ChunkStore,
-    jina: Reranker,
-) -> Reranked:
-    """Hybrid top 20, reranked, top 5. The caller embeds, as the cache needs the vector first."""
-    hits = search_with_vector(video_id, question, question_vector, "hybrid", store=store)
-    return rerank_hits(question, hits, jina=jina)

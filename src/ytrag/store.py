@@ -1,9 +1,10 @@
 """Every Qdrant call: the chunk collection, and writing, searching and removing chunks."""
 
+import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, cast
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
@@ -42,6 +43,23 @@ class StoreError(Exception):
     """The vector store could not be opened. The message is safe to show the user."""
 
 
+class _OneCallAtATime:
+    """A local-folder client for several threads. Qdrant's local mode has no locking of its own."""
+
+    def __init__(self, client: QdrantClient) -> None:
+        self._client = client
+        self._lock = threading.RLock()
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        method = getattr(self._client, name)
+
+        def locked(*args: Any, **kwargs: Any) -> Any:
+            with self._lock:
+                return method(*args, **kwargs)
+
+        return locked
+
+
 def open_client(settings: Settings) -> QdrantClient:
     """Qdrant Cloud or the local folder, by QDRANT_MODE. Tests use QdrantClient(":memory:")."""
     if settings.qdrant_mode == "cloud":
@@ -51,7 +69,9 @@ def open_client(settings: Settings) -> QdrantClient:
             timeout=int(TIMEOUT_S),
         )
     try:
-        return QdrantClient(path=LOCAL_PATH)
+        # The API server opens the client in one thread and uses it in others.
+        client = QdrantClient(path=LOCAL_PATH, force_disable_check_same_thread=True)
+        return cast(QdrantClient, _OneCallAtATime(client))
     except RuntimeError as exc:
         if "already accessed" in str(exc):
             raise StoreError(

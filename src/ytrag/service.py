@@ -1,0 +1,155 @@
+"""The whole question-to-answer flow, and the clients it needs."""
+
+import logging
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+import httpx
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
+
+from ytrag.answer import PROMPT_VERSION, Answer, JsonLLM, answer_question
+from ytrag.cache import AnswerCache, CacheKey, Lookup
+from ytrag.clients import TIMEOUT_S, CloudflareEmbedder, GroqLLM, JinaReranker, Reranker
+from ytrag.config import Settings
+from ytrag.history import HistoryStore
+from ytrag.ingest import Embedder
+from ytrag.retrieval import RerankedBy, embed_question, rerank_hits, search_with_vector
+from ytrag.store import ChunkStore, StoredVideo, open_client
+from ytrag.text import Language, detect_language
+from ytrag.transcript import TranscriptLister
+
+logger = logging.getLogger(__name__)
+
+QDRANT_ERRORS = (UnexpectedResponse, ResponseHandlingException)
+STAGES = ("embed", "search", "rerank", "llm", "total")
+
+
+class NotIndexed(Exception):
+    """The video has no stored transcript yet."""
+
+
+class StillIndexing(Exception):
+    """The video's transcript is only partly stored."""
+
+
+@dataclass(frozen=True)
+class Services:
+    """Every client, made once and shared by all requests."""
+
+    store: ChunkStore
+    cache: AnswerCache
+    history: HistoryStore
+    embedder: Embedder
+    jina: Reranker
+    llm: JsonLLM
+    http: httpx.Client
+    transcripts: TranscriptLister | None = None  # None: YouTube
+
+
+@contextmanager
+def open_services(settings: Settings) -> Iterator[Services]:
+    account = settings.require("cloudflare_account_id")
+    token = settings.require("cloudflare_api_token")
+    jina_key = settings.require("jina_api_key")
+    groq_key = settings.require("groq_api_key")
+    client = open_client(settings)
+    try:
+        store = ChunkStore(client)
+        cache = AnswerCache(client, store)
+        history = HistoryStore(client)
+        for collection in (store, cache, history):
+            collection.ensure_collection()
+        with httpx.Client(timeout=TIMEOUT_S) as http:
+            yield Services(
+                store=store,
+                cache=cache,
+                history=history,
+                embedder=CloudflareEmbedder(account, token, settings.embed_model, http),
+                jina=JinaReranker(jina_key, settings.rerank_model, http),
+                llm=GroqLLM(groq_key, settings.llm_model, http),
+                http=http,
+            )
+    finally:
+        client.close()
+
+
+@dataclass(frozen=True)
+class Asked:
+    answer: Answer
+    cache: Lookup
+    reranked_by: RerankedBy | None  # None when the answer came from the cache
+    timings_ms: dict[str, int]  # one entry per stage; 0 for a stage that did not run
+
+
+@contextmanager
+def _timed(timings_ms: dict[str, int], stage: str) -> Iterator[None]:
+    started = time.perf_counter()
+    yield
+    timings_ms[stage] = round((time.perf_counter() - started) * 1000)
+
+
+def _cache_key(video_id: str, video: StoredVideo, language: Language) -> CacheKey:
+    return CacheKey(
+        video_id=video_id,
+        language=language,
+        index_version=video.index_version or 0,  # 0: stored without a version
+        prompt_version=PROMPT_VERSION,
+        caption_language=video.language or "unknown",
+    )
+
+
+def _allow() -> None:
+    pass
+
+
+def ask(
+    services: Services,
+    video_id: str,
+    question: str,
+    language: Language | None = None,
+    before_new_answer: Callable[[], None] = _allow,
+) -> Asked:
+    """Answer from the cache, or by searching and one LLM call.
+
+    `before_new_answer` runs only when the cache has no answer; it may raise to stop there.
+    """
+    timings_ms = dict.fromkeys(STAGES, 0)
+    with _timed(timings_ms, "total"):
+        video = services.store.stored_video(video_id)
+        if video is None:
+            raise NotIndexed(video_id)
+        key = _cache_key(video_id, video, language or detect_language(question))
+        answer, cached, reranked_by = _ask(services, key, question, timings_ms, before_new_answer)
+    return Asked(answer, cached, reranked_by, timings_ms)
+
+
+def _ask(
+    services: Services,
+    key: CacheKey,
+    question: str,
+    timings_ms: dict[str, int],
+    before_new_answer: Callable[[], None],
+) -> tuple[Answer, Lookup, RerankedBy | None]:
+    exact = services.cache.find_exact(key, question)
+    if exact is not None and exact.answer is not None:
+        return exact.answer, exact, None
+    with _timed(timings_ms, "embed"):
+        vector = embed_question(question, services.embedder)
+    cached = services.cache.find_similar(key, question, vector)
+    if cached.answer is not None:
+        return cached.answer, cached, None
+
+    before_new_answer()
+    with _timed(timings_ms, "search"):
+        hits = search_with_vector(key.video_id, question, vector, "hybrid", store=services.store)
+    with _timed(timings_ms, "rerank"):
+        found = rerank_hits(question, hits, jina=services.jina)
+    with _timed(timings_ms, "llm"):
+        answer = answer_question(question, key.language, found.hits, llm=services.llm)
+    try:
+        services.cache.save(key, question, vector, answer, found.reranked_by)
+    except QDRANT_ERRORS as exc:
+        logger.warning("The answer could not be cached: %s", type(exc).__name__)
+    return answer, cached, found.reranked_by

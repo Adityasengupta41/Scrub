@@ -11,7 +11,6 @@ from ytrag.retrieval import (
     SearchMode,
     SearchResult,
     rerank_hits,
-    retrieve,
     search,
 )
 from ytrag.store import ChunkStore, Hit, Source
@@ -250,20 +249,6 @@ def test_equal_scores_keep_the_hybrid_order() -> None:
 
     result = rerank_hits("q", hits(8), jina=Flat())
     assert [hit.text for hit in result.hits] == ["c0", "c1", "c2", "c3", "c4"]
-
-
-def test_retrieve_reranks_hybrid_candidates_from_this_video_only(store: ChunkStore) -> None:
-    index(store, VIDEO, [(f"c{i} array", NEAR) for i in range(30)])
-    index(store, OTHER, [("c99 array", NEAR)])
-    jina = ScriptedReranker(None)
-
-    result = retrieve(VIDEO, "array", NEAR, store=store, jina=jina)
-
-    assert result.reranked_by == "jina"
-    assert len(result.hits) == 5
-    assert {hit.video_id for hit in result.hits} == {VIDEO}
-    assert all(hit.text != "c99 array" for hit in result.hits)
-    assert jina.calls == 1
 
 
 @pytest.mark.parametrize("mode", MODES)

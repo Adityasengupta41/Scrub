@@ -1,0 +1,245 @@
+# ytrag API
+
+Start it with `uv run uvicorn ytrag.api:app --reload`. Try it at <http://localhost:8000/docs>.
+
+All replies are JSON. The examples are real replies; `…` marks where a long list was cut.
+
+- **Times** are in seconds from the start of the video. `moment` and `also_at` use whole seconds;
+  transcript lines can have decimals. Labels such as `5:57–6:17` are ready to show.
+- **`video_id`** may be the 11-character ID or a full YouTube link wherever it is sent.
+- **`X-Session-Id`** is required for `/api/ask` and `/api/history`. The browser makes a random ID
+  once, for example with `crypto.randomUUID()`, and keeps it. It must be 16 to 64 letters, digits,
+  `-` or `_`. Anyone who has the ID can read that history, so do not show or share it.
+
+| Method and path | Does |
+|---|---|
+| `POST /api/videos` | Starts indexing a video |
+| `GET /api/videos/{video_id}` | Status, title and progress |
+| `POST /api/videos/{video_id}/transcript` | Indexes pasted or uploaded captions |
+| `GET /api/videos/{video_id}/transcript` | Every line with its times |
+| `POST /api/ask` | Answers a question |
+| `GET /api/history` | This visitor's past questions |
+| `DELETE /api/history` | Clears this visitor's history |
+| `GET /api/health` | `ok` |
+
+## Add a video: `POST /api/videos`
+
+```json
+{"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}
+```
+
+`202` when indexing has started or is already running, `200` when the video is ready:
+
+```json
+{
+  "video_id": "jNQXAC9IVRw",
+  "status": "indexing",
+  "title": null,
+  "stage": "fetching",
+  "error": null
+}
+```
+
+Then ask for the status every second or so until it is `ready` or `failed`.
+
+## Video status: `GET /api/videos/{video_id}`
+
+`GET /api/videos/jNQXAC9IVRw` → `200`
+
+```json
+{
+  "video_id": "jNQXAC9IVRw",
+  "status": "ready",
+  "title": "Me at the zoo",
+  "stage": "ready",
+  "error": null
+}
+```
+
+- `status`: `indexing`, `ready` or `failed`.
+- `stage`: `fetching`, `chunking`, `embedding`, `storing`, `ready`. After a failure, the stage it
+  stopped at.
+- `title` is `null` until the video is ready.
+
+Indexing runs in the background, so its errors appear here. The reply is still `200`, with `error`
+filled in:
+
+```json
+{
+  "video_id": "zzzzzzzzzzz",
+  "status": "failed",
+  "title": null,
+  "stage": "fetching",
+  "error": {
+    "code": "VIDEO_UNAVAILABLE",
+    "message": "This video cannot be opened. It may be private, deleted or age-restricted."
+  }
+}
+```
+
+To try again, send `POST /api/videos` again. For `TRANSCRIPT_BLOCKED`, show the box for pasting the
+transcript.
+
+## Paste a transcript: `POST /api/videos/{video_id}/transcript`
+
+`text` is the text of YouTube's "Show transcript" panel, or of an `.srt` or `.vtt` file.
+
+`POST /api/videos/M7lc1UVf-VE/transcript`
+
+```json
+{"text": "0:00\nhello and welcome\n0:05\ntoday we look at the player"}
+```
+
+`202`, then ask for the status as above:
+
+```json
+{
+  "video_id": "M7lc1UVf-VE",
+  "status": "indexing",
+  "title": null,
+  "stage": "fetching",
+  "error": null
+}
+```
+
+If the video is already indexed, the reply is `200` and the pasted text is not used.
+
+## Transcript: `GET /api/videos/{video_id}/transcript`
+
+`GET /api/videos/jNQXAC9IVRw/transcript` → `200`
+
+```json
+{
+  "video_id": "jNQXAC9IVRw",
+  "title": "Me at the zoo",
+  "lines": [
+    {
+      "idx": 0,
+      "start": 1.2,
+      "end": 3.3600000000000003,
+      "text": "All right, so here we are, in front of the elephants"
+    },
+    {
+      "idx": 1,
+      "start": 5.318,
+      "end": 7.974,
+      "text": "the cool thing about these guys is that they have really..."
+    },
+    …
+  ]
+}
+```
+
+`idx` is the line number that an answer's `evidence` uses.
+
+## Ask: `POST /api/ask`
+
+Header `X-Session-Id: 3f0c1b9e-5a7d-4c86-9b1e-2d6f8a4e7c10`
+
+```json
+{
+  "video_id": "DL8LSXUsfWE",
+  "question": "What is the difference between a fixed window and a variable window?"
+}
+```
+
+`question` is 3 to 300 characters. `language` is optional: `en`, `hi`, `bn`, `hinglish` or
+`banglish`. Without it, the answer uses the language and script of the question.
+
+`200`:
+
+```json
+{
+  "covered": true,
+  "summary": "A fixed window keeps the same size throughout the sliding process, so its length does not change as it moves across the array. A variable window can change its size while sliding, expanding or shrinking from either end as needed.",
+  "language": "en",
+  "moment": {"start": 346, "end": 346, "label": "5:46"},
+  "also_at": [{"start": 357, "end": 377, "label": "5:57–6:17"}],
+  "evidence": [
+    {
+      "idx": 147,
+      "start": 346.639,
+      "end": 348.88,
+      "text": "रख दिए तो ये फिक्स विंडो होगा मतलब विंडो"
+    },
+    {
+      "idx": 148,
+      "start": 348.88,
+      "end": 351.6,
+      "text": "का साइज नहीं बदल रहा है अगर विंडो तीन"
+    },
+    …
+  ],
+  "cache": "miss",
+  "similarity": null,
+  "timings_ms": {"embed": 1800, "search": 54, "rerank": 905, "llm": 784, "total": 3574}
+}
+```
+
+- Play the video from `moment.start`. `also_at` lists other places that support the answer.
+- When the video does not cover the question, `covered` is `false`, `summary` says so in the right
+  language, `moment` is `null`, and `also_at` and `evidence` are empty.
+- `cache` is `exact`, `semantic` or `miss`. `similarity` is how close the nearest stored question
+  is, from 0 to 1, or `null` if there was none.
+- `timings_ms` has `0` for a step that did not run. The same question asked again took 30 ms.
+- Each session can ask 10 new questions an hour. A question that fails after the cache was checked
+  also counts. Answers from the cache do not.
+
+## History: `GET /api/history`
+
+Header `X-Session-Id`. Optional: `video_id`, and `limit` from 1 to 100 (default 20). Newest first.
+
+`GET /api/history?video_id=DL8LSXUsfWE&limit=1` → `200`
+
+```json
+{
+  "items": [
+    {
+      "id": "b9f3a9e1-6900-4659-81cb-2fe3d00ed052",
+      "video_id": "DL8LSXUsfWE",
+      "question": "What is the difference between a fixed window and a variable window?",
+      "created_at": "2026-12-22T19:15:33.766572+00:00",
+      "answer": {"covered": true, …}
+    }
+  ]
+}
+```
+
+`answer` is the full reply of `/api/ask` from that time, so reopening it needs no other call.
+`created_at` is in UTC.
+
+## Clear history: `DELETE /api/history`
+
+Header `X-Session-Id`. The reply is `204` with no body. Other visitors' history is not touched.
+
+## Health: `GET /api/health`
+
+`200`, without calling any other service:
+
+```json
+{"status": "ok"}
+```
+
+## Errors
+
+Every error has this shape. `message` is written for the student and can be shown as it is.
+
+```json
+{
+  "error": {
+    "code": "INVALID_URL",
+    "message": "That is not a YouTube video link. Copy the link from YouTube and try again."
+  }
+}
+```
+
+| Code | HTTP status | Meaning |
+|---|---|---|
+| `INVALID_URL` | 400 | Not a YouTube link or video ID |
+| `NO_CAPTIONS` | in the video status | The video has no captions |
+| `VIDEO_UNAVAILABLE` | in the video status | Private, deleted or age-restricted |
+| `TRANSCRIPT_BLOCKED` | in the video status | YouTube blocks this server. Offer pasting the transcript |
+| `NOT_INDEXED` | 404, or 409 while it is being indexed | Add the video first, or wait |
+| `DAILY_LIMIT` | 429 | A provider's free limit for the day is used up |
+| `BUSY` | 503, 500, or 429 for the hourly question limit | Try again later. The message says when |
+| `INVALID_REQUEST` | 422, 404 or 405 | A field, header or path is wrong, or a pasted text has no times |

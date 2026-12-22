@@ -1,0 +1,381 @@
+"""The HTTP API. Run: uv run uvicorn ytrag.api:app --reload"""
+
+import logging
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import AbstractContextManager, asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, StringConstraints
+from starlette.exceptions import HTTPException
+
+from ytrag import service
+from ytrag.cache import CacheStatus
+from ytrag.clients import ProviderError
+from ytrag.config import load_settings
+from ytrag.errors import BUSY, UNEXPECTED, ErrorCode, ErrorReply, error_reply
+from ytrag.ingest import Stage, ingest, is_current
+from ytrag.jobs import Failure, IndexJobs
+from ytrag.limits import LimitReached, QuestionLimiter
+from ytrag.models import Line
+from ytrag.service import QDRANT_ERRORS, Asked, NotIndexed, Services, StillIndexing, open_services
+from ytrag.text import Language
+from ytrag.transcript import TranscriptError, parse_uploaded, parse_video_id
+
+logger = logging.getLogger(__name__)
+
+FRONTEND = Path("frontend")
+MAX_TRANSCRIPT_CHARS = 2_000_000  # a 10-hour video is well under 1 million
+
+
+class ErrorDetail(BaseModel):
+    code: ErrorCode
+    message: str
+
+
+class ErrorBody(BaseModel):
+    error: ErrorDetail
+
+
+class VideoRequest(BaseModel):
+    url: Annotated[str, StringConstraints(max_length=2000)]
+
+
+class TranscriptRequest(BaseModel):
+    text: Annotated[str, StringConstraints(max_length=MAX_TRANSCRIPT_CHARS)]
+
+
+class AskRequest(BaseModel):
+    video_id: Annotated[str, StringConstraints(max_length=2000)]
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
+    language: Language | None = None
+
+
+class VideoReply(BaseModel):
+    video_id: str
+    status: Literal["indexing", "ready", "failed"]
+    title: str | None = None
+    stage: Stage | None = None
+    error: ErrorDetail | None = None
+
+
+class FromObject(BaseModel):
+    """Built straight from a dataclass that has the same field names."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LineReply(FromObject):
+    idx: int
+    start: float
+    end: float
+    text: str
+
+
+class TranscriptReply(BaseModel):
+    video_id: str
+    title: str
+    lines: list[LineReply]
+
+
+class MomentReply(FromObject):
+    start: int
+    end: int
+    label: str
+
+
+class AnswerReply(BaseModel):
+    covered: bool
+    summary: str
+    language: Language
+    moment: MomentReply | None
+    also_at: list[MomentReply]
+    evidence: list[LineReply]
+    cache: CacheStatus
+    similarity: float | None
+    timings_ms: dict[str, int]
+
+
+class HistoryEntry(FromObject):
+    id: str
+    video_id: str
+    question: str
+    created_at: str
+    answer: AnswerReply
+
+
+class HistoryReply(BaseModel):
+    items: list[HistoryEntry]
+
+
+class HealthReply(BaseModel):
+    status: Literal["ok"] = "ok"
+
+
+def _services(request: Request) -> Services:
+    return request.app.state.services
+
+
+def _jobs(request: Request) -> IndexJobs:
+    return request.app.state.jobs
+
+
+def _limiter(request: Request) -> QuestionLimiter:
+    return request.app.state.limiter
+
+
+ServicesDep = Annotated[Services, Depends(_services)]
+JobsDep = Annotated[IndexJobs, Depends(_jobs)]
+LimiterDep = Annotated[QuestionLimiter, Depends(_limiter)]
+SessionId = Annotated[
+    str,
+    Header(
+        alias="X-Session-Id",
+        pattern=r"^[A-Za-z0-9_-]{16,64}$",
+        description="A random ID made by the browser, such as crypto.randomUUID()",
+    ),
+]
+
+router = APIRouter(prefix="/api", responses={422: {"model": ErrorBody}})
+
+
+def _run_index(
+    services: Services, jobs: IndexJobs, video_id: str, lines: Sequence[Line] | None
+) -> None:
+    reply = UNEXPECTED  # stays for an exception not listed below, so a job never hangs
+    done = False
+    try:
+        ingest(
+            video_id,
+            lines,
+            store=services.store,
+            embedder=services.embedder,
+            http=services.http,
+            transcript_api=services.transcripts,
+            on_progress=lambda stage: jobs.advance(video_id, stage),
+        )
+        done = True
+    except (TranscriptError, ProviderError) as exc:
+        logger.warning("Indexing %s failed: %s", video_id, exc)
+        reply = error_reply(exc)
+    except QDRANT_ERRORS as exc:
+        logger.warning("Indexing %s failed: Qdrant %s", video_id, type(exc).__name__)
+        reply = BUSY
+    finally:
+        if done:
+            jobs.finish(video_id)
+        else:
+            jobs.fail(video_id, Failure(reply.code, reply.message))
+
+
+def _video_reply(services: Services, jobs: IndexJobs, video_id: str) -> VideoReply:
+    job = jobs.get(video_id)
+    if job is not None and job.failure is None:
+        return VideoReply(video_id=video_id, status="indexing", stage=job.stage)
+    stored = services.store.stored_video(video_id)
+    if stored is not None:
+        return VideoReply(video_id=video_id, status="ready", title=stored.title, stage="ready")
+    if job is None or job.failure is None:
+        raise NotIndexed(video_id)
+    error = ErrorDetail(code=job.failure.code, message=job.failure.message)
+    return VideoReply(video_id=video_id, status="failed", stage=job.stage, error=error)
+
+
+def _start_index(
+    services: Services,
+    jobs: IndexJobs,
+    tasks: BackgroundTasks,
+    response: Response,
+    video_id: str,
+    lines: Sequence[Line] | None = None,
+) -> VideoReply:
+    """Index in the background, unless the video is ready or already being indexed."""
+    stored = services.store.stored_video(video_id)
+    if (stored is None or not is_current(stored)) and jobs.start(video_id):
+        tasks.add_task(_run_index, services, jobs, video_id, lines)
+    reply = _video_reply(services, jobs, video_id)
+    response.status_code = 202 if reply.status == "indexing" else 200
+    return reply
+
+
+@router.post("/videos")
+def add_video(
+    body: VideoRequest,
+    tasks: BackgroundTasks,
+    response: Response,
+    services: ServicesDep,
+    jobs: JobsDep,
+) -> VideoReply:
+    return _start_index(services, jobs, tasks, response, parse_video_id(body.url))
+
+
+@router.get("/videos/{video_id}")
+def get_video(video_id: str, services: ServicesDep, jobs: JobsDep) -> VideoReply:
+    return _video_reply(services, jobs, parse_video_id(video_id))
+
+
+@router.post("/videos/{video_id}/transcript")
+def add_transcript(
+    video_id: str,
+    body: TranscriptRequest,
+    tasks: BackgroundTasks,
+    response: Response,
+    services: ServicesDep,
+    jobs: JobsDep,
+) -> VideoReply:
+    parsed_id = parse_video_id(video_id)
+    lines = parse_uploaded(body.text)
+    return _start_index(services, jobs, tasks, response, parsed_id, lines)
+
+
+@router.get("/videos/{video_id}/transcript")
+def get_transcript(video_id: str, services: ServicesDep, jobs: JobsDep) -> TranscriptReply:
+    parsed_id = parse_video_id(video_id)
+    if jobs.is_running(parsed_id):
+        raise StillIndexing(parsed_id)
+    stored = services.store.stored_video(parsed_id)
+    if stored is None:
+        raise NotIndexed(parsed_id)
+    lines = services.store.lines(parsed_id)
+    return TranscriptReply(
+        video_id=parsed_id,
+        title=stored.title,
+        lines=[LineReply.model_validate(lines[idx]) for idx in sorted(lines)],
+    )
+
+
+def _answer_reply(asked: Asked) -> AnswerReply:
+    answer = asked.answer
+    return AnswerReply(
+        covered=answer.covered,
+        summary=answer.summary,
+        language=answer.language,
+        moment=MomentReply.model_validate(answer.moment) if answer.moment else None,
+        also_at=[MomentReply.model_validate(moment) for moment in answer.also_at],
+        evidence=[LineReply.model_validate(line) for line in answer.evidence],
+        cache=asked.cache.status,
+        similarity=asked.cache.similarity,
+        timings_ms=asked.timings_ms,
+    )
+
+
+@router.post("/ask")
+def ask(
+    body: AskRequest,
+    session_id: SessionId,
+    services: ServicesDep,
+    jobs: JobsDep,
+    limiter: LimiterDep,
+) -> AnswerReply:
+    video_id = parse_video_id(body.video_id)
+    # Half a transcript would give, and cache, a wrong "not covered".
+    if jobs.is_running(video_id):
+        raise StillIndexing(video_id)
+    asked = service.ask(
+        services,
+        video_id,
+        body.question,
+        body.language,
+        before_new_answer=lambda: limiter.take(session_id),
+    )
+    reply = _answer_reply(asked)
+    try:
+        services.history.add(session_id, video_id, body.question, reply.model_dump())
+    except QDRANT_ERRORS as exc:
+        logger.warning("The question could not be added to history: %s", type(exc).__name__)
+    return reply
+
+
+@router.get("/history")
+def get_history(
+    session_id: SessionId,
+    services: ServicesDep,
+    video_id: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> HistoryReply:
+    parsed_id = parse_video_id(video_id) if video_id else None
+    items = services.history.recent(session_id, parsed_id, limit)
+    return HistoryReply(items=[HistoryEntry.model_validate(item) for item in items])
+
+
+@router.delete("/history", status_code=204)
+def clear_history(session_id: SessionId, services: ServicesDep) -> None:
+    services.history.clear(session_id)
+
+
+@router.get("/health")
+def health() -> HealthReply:
+    return HealthReply()
+
+
+def _json(reply: ErrorReply) -> JSONResponse:
+    body = {"error": {"code": reply.code, "message": reply.message}}
+    return JSONResponse(body, status_code=reply.status)
+
+
+def _on_known_error(request: Request, exc: Exception) -> JSONResponse:
+    if isinstance(exc, ProviderError):
+        logger.warning("%s %s failed: %s", request.method, request.url.path, exc)
+    return _json(error_reply(exc))
+
+
+def _on_qdrant_error(request: Request, exc: Exception) -> JSONResponse:
+    logger.warning("%s %s: Qdrant %s", request.method, request.url.path, type(exc).__name__)
+    return _json(BUSY)
+
+
+def _on_unexpected(request: Request, exc: Exception) -> JSONResponse:
+    # Starlette raises the exception again after this reply, so the server log has the details.
+    return _json(UNEXPECTED)
+
+
+def _on_invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    fields = [str(error["loc"][-1]) for error in exc.errors()]
+    if "question" in fields:
+        message = "Write a question of 3 to 300 characters."
+    elif "X-Session-Id" in fields:
+        message = "The X-Session-Id header must be 16 to 64 letters, digits, '-' or '_'."
+    else:
+        message = f"The request is not valid. Check: {', '.join(dict.fromkeys(fields))}."
+    return _json(ErrorReply(422, "INVALID_REQUEST", message))
+
+
+def _on_http_error(request: Request, exc: HTTPException) -> JSONResponse:
+    """Unknown paths and wrong methods."""
+    return _json(ErrorReply(exc.status_code, "INVALID_REQUEST", str(exc.detail)))
+
+
+def _open_from_env() -> AbstractContextManager[Services]:
+    return open_services(load_settings())
+
+
+def create_app(
+    open_clients: Callable[[], AbstractContextManager[Services]] = _open_from_env,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        with open_clients() as services:
+            app.state.services = services
+            yield
+
+    app = FastAPI(title="ytrag", lifespan=lifespan)
+    app.state.jobs = IndexJobs()
+    app.state.limiter = QuestionLimiter()
+    app.include_router(router)
+    for known in (TranscriptError, ProviderError, NotIndexed, StillIndexing, LimitReached):
+        app.add_exception_handler(known, _on_known_error)
+    for qdrant_error in QDRANT_ERRORS:
+        app.add_exception_handler(qdrant_error, _on_qdrant_error)
+    app.add_exception_handler(RequestValidationError, _on_invalid_request)
+    app.add_exception_handler(HTTPException, _on_http_error)
+    app.add_exception_handler(Exception, _on_unexpected)
+    if FRONTEND.is_dir():
+        app.mount("/", StaticFiles(directory=FRONTEND, html=True))
+    return app
+
+
+app = create_app()

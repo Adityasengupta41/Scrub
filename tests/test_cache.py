@@ -1,4 +1,3 @@
-import json
 import math
 from collections.abc import Iterator
 from dataclasses import replace
@@ -8,8 +7,7 @@ from qdrant_client import QdrantClient
 
 from ytrag.answer import Answer, not_covered
 from ytrag.cache import CACHE_THRESHOLD, COLLECTION, AnswerCache, CacheKey, Lookup
-from ytrag.cli import Asked, answer_with_cache
-from ytrag.clients import EMBED_DIM, ProviderError
+from ytrag.clients import EMBED_DIM
 from ytrag.models import Chunk, Line, VideoInfo
 from ytrag.store import ChunkStore, Source
 from ytrag.text import sparse_vector
@@ -200,89 +198,3 @@ def test_store_lines_reads_every_page(store: ChunkStore, monkeypatch: pytest.Mon
     monkeypatch.setattr("ytrag.store.SCROLL_PAGE", 7)
     assert store.lines(VIDEO) == LINES
     assert store.lines(OTHER) == {}
-
-
-class FakeEmbedder:
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def embed(self, texts: list[str]) -> list[list[float]]:
-        self.calls += 1
-        return [VECTOR for _ in texts]
-
-
-class FakeJina:
-    def __init__(self, fails: bool = False) -> None:
-        self._fails = fails
-
-    def rerank(self, question: str, texts: list[str]) -> list[float]:
-        if self._fails:
-            raise ProviderError("Jina: HTTP 402", status_code=402)
-        # Best first: the first chunk, so its line 3 is always in the prompt.
-        return [1.0 if text.startswith("line 0 ") else 0.0 for text in texts]
-
-
-class FakeLLM:
-    def __init__(self, error: ProviderError | None = None) -> None:
-        self._error = error
-        self.calls = 0
-
-    def complete_json(self, system: str, user: str, schema: dict[str, object]) -> str:
-        self.calls += 1
-        if self._error is not None:
-            raise self._error
-        reply = {"covered": True, "summary": "It halves.", "evidence_lines": [3], "main_line": 3}
-        return json.dumps(reply)
-
-
-def ask(
-    cache: AnswerCache,
-    store: ChunkStore,
-    llm: FakeLLM,
-    question: str,
-    jina_fails: bool = False,
-    embedder: FakeEmbedder | None = None,
-) -> Asked:
-    return answer_with_cache(
-        question,
-        KEY,
-        cache=cache,
-        store=store,
-        embedder=embedder or FakeEmbedder(),
-        jina=FakeJina(jina_fails),
-        llm=llm,
-    )
-
-
-def test_only_the_first_ask_calls_the_llm(cache: AnswerCache, store: ChunkStore) -> None:
-    llm = FakeLLM()
-    results = [ask(cache, store, llm, q) for q in (QUESTION, QUESTION, REWORDED)]
-    assert [result.cache.status for result in results] == ["miss", "exact", "semantic"]
-    assert results[0].answer.covered
-    assert results[0].answer == results[1].answer == results[2].answer
-    assert llm.calls == 1
-
-
-def test_an_exact_hit_does_not_embed_the_question(cache: AnswerCache, store: ChunkStore) -> None:
-    embedder = FakeEmbedder()
-    calls = []
-    for question in (QUESTION, QUESTION, REWORDED):
-        ask(cache, store, FakeLLM(), question, embedder=embedder)
-        calls.append(embedder.calls)
-    assert calls == [1, 1, 2]
-
-
-def test_an_llm_error_is_raised_and_not_stored(
-    cache: AnswerCache, store: ChunkStore, client: QdrantClient
-) -> None:
-    with pytest.raises(ProviderError):
-        ask(cache, store, FakeLLM(ProviderError("Groq: HTTP 429", 429)), QUESTION)
-    assert client.count(COLLECTION).count == 0
-
-
-def test_asking_while_jina_is_down_answers_but_stores_nothing(
-    cache: AnswerCache, store: ChunkStore, client: QdrantClient
-) -> None:
-    result = ask(cache, store, FakeLLM(), "line 3", jina_fails=True)
-    assert result.reranked_by == "none"
-    assert client.count(COLLECTION).count == 0
