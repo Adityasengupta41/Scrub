@@ -4,7 +4,7 @@ Paste a YouTube tutorial URL, ask a question in English, Hindi, Bengali, Hinglis
 
 ## Rules that never bend
 
-1. **Code makes timestamps, models never do.** The LLM sees transcript lines as `[L123] text` with no times, and returns line numbers only. `timestamps.py` turns line numbers into seconds using the stored transcript. Never put a time in an LLM prompt or a time field in an LLM output schema.
+1. **Code makes timestamps, models never do.** The LLM sees transcript lines as `[L123] text` with no times, and returns line numbers only. `timestamps.py` turns line numbers into seconds using the stored transcript. Never add a time from the stored transcript (a line's start or end, or a clock label made from them) to an LLM prompt, and never put a time field in an LLM output schema. Times that are spoken in the captions or typed by the user are ordinary text and may reach the model.
 2. **No evidence, no answer.** An answer with no valid cited line becomes "Not covered in this video".
 3. **Never commit, tag or push without my yes.** Follow the commit protocol below every time.
 4. **Never open, print or edit `.env`.** Read settings through `config.py`. If a key is missing, tell me its name and I will add it.

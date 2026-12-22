@@ -1,6 +1,15 @@
 import zlib
 
-from ytrag.text import sparse_vector, tokenize
+import pytest
+
+from ytrag.text import (
+    BANGLISH_WORDS,
+    HINGLISH_WORDS,
+    Language,
+    detect_language,
+    sparse_vector,
+    tokenize,
+)
 
 
 def test_hindi_words_stay_whole() -> None:
@@ -66,3 +75,85 @@ def test_sparse_vector_counts_repeats_once_with_saturating_weight() -> None:
 def test_sparse_vector_of_empty_text_is_empty() -> None:
     assert sparse_vector("") == ([], [])
     assert sparse_vector("?! ...") == ([], [])
+
+
+LANGUAGE_EXAMPLES: dict[Language, list[str]] = {
+    "en": [
+        "What does binary search mean?",
+        "Where is the base case explained?",
+        "How do I push to the stack?",
+        "Give me the time complexity",
+        "Why use a hash map?",
+        "What is an AMI in AWS?",
+        "How do I change the hue of a colour?",
+        "What does eta mean in gradient descent?",
+        "Is there a main function?",
+        "Explain two pointers",
+    ],
+    "hinglish": [
+        "Binary search ka matlab kya hai?",
+        "Recursion kaise kaam karta hai?",
+        "Stack aur queue mein kya fark hai?",
+        "Base case kyun chahiye?",
+        "Time complexity batao",
+        "Pointer ko samjhao",
+        "Loop kab rukta hai?",
+        "Dynamic programming ki zaroorat kyun hoti hai?",
+        "Binary search ki?",
+        "Array sorted nahi ho to kya hoga?",
+    ],
+    "hi": [
+        "बाइनरी सर्च का मतलब क्या है?",
+        "रिकर्शन कैसे काम करता है?",
+        "स्टैक क्या होता है?",
+        "Binary search क्या है?",
+        "Stack और queue में फर्क बताओ",
+        "लूप कब रुकता है?",
+        "टाइम कॉम्प्लेक्सिटी क्या है?",
+        "array को sort कैसे करें?",
+        "पॉइंटर समझाओ",
+        "बेस केस क्यों चाहिए?",
+    ],
+    "bn": [
+        "বাইনারি সার্চ মানে কী?",
+        "রিকার্শন কীভাবে কাজ করে?",
+        "স্ট্যাক কী?",
+        "Binary search কী?",
+        "Stack আর queue এর পার্থক্য কী?",
+        "লুপ কখন থামে?",
+        "টাইম কমপ্লেক্সিটি কত?",
+        "array কীভাবে sort করে?",
+        "পয়েন্টার বুঝিয়ে দাও",
+        "বেস কেস কেন দরকার?",
+    ],
+    "banglish": [
+        "Binary search mane ki?",
+        "Recursion kivabe kaj kore?",
+        "Base case keno dorkar?",
+        "Stack kothay use hoy?",
+        "Loop kokhon thame?",
+        "Pointer bujhiye dao",
+        "Array ki kore sort korbo?",
+        "Eta kibhabe kaj kore?",
+        "Time complexity koto hobe?",
+        "Queue er jonno ekta example bolo",
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("language", "question"),
+    [(language, q) for language, questions in LANGUAGE_EXAMPLES.items() for q in questions],
+)
+def test_detect_language(language: Language, question: str) -> None:
+    assert detect_language(question) == language
+
+
+def test_empty_question_is_english() -> None:
+    assert detect_language("") == "en"
+
+
+def test_word_lists_do_not_overlap_or_hold_english_words() -> None:
+    assert not HINGLISH_WORDS & BANGLISH_WORDS
+    english = {"to", "the", "me", "eta", "do", "use", "is", "in", "main", "hi", "ki"}
+    assert not (HINGLISH_WORDS | BANGLISH_WORDS) & english

@@ -1,4 +1,4 @@
-"""Terminal commands: `ytrag doctor`, `transcript <url>`, `add <url>` and `search <url> <q>`."""
+"""Terminal commands: `ytrag doctor`, `transcript`, `add`, `search` and `ask`."""
 
 import argparse
 import io
@@ -13,12 +13,15 @@ import httpx
 from qdrant_client import QdrantClient
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
-from ytrag.clients import TIMEOUT_S, CloudflareEmbedder, JinaReranker, ProviderError
+from ytrag.answer import Answer, answer_question
+from ytrag.clients import TIMEOUT_S, CloudflareEmbedder, GroqLLM, JinaReranker, ProviderError
 from ytrag.config import ConfigError, Settings, load_settings
 from ytrag.ingest import ingest
-from ytrag.retrieval import SEARCH_MODES, EmptyQuestion, SearchMode
+from ytrag.retrieval import SEARCH_MODES, EmptyQuestion, SearchMode, retrieve
 from ytrag.retrieval import search as run_search
 from ytrag.store import ChunkStore, StoreError, open_client
+from ytrag.text import detect_language
+from ytrag.timestamps import clock
 from ytrag.transcript import TranscriptError, fetch_lines, fetch_video_info, parse_video_id
 
 Status = Literal["OK", "FAIL", "SKIPPED"]
@@ -111,13 +114,6 @@ def doctor() -> int:
     for result in results:
         print(f"{result.name:<13} {result.status:<8} {result.detail}")
     return 1 if any(result.status == "FAIL" for result in results) else 0
-
-
-def clock(seconds: float) -> str:
-    whole = int(seconds)
-    hours, rest = divmod(whole, 3600)
-    minutes, secs = divmod(rest, 60)
-    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
 def print_language(language: str | None, caption_type: str | None, guessed: bool) -> None:
@@ -224,6 +220,66 @@ def search(url: str, question: str, mode: SearchMode) -> int:
     return 0
 
 
+def print_answer(video_id: str, answer: Answer) -> None:
+    print(f"Language: {answer.language}")
+    print(f"Summary:  {answer.summary}")
+    if answer.moment is None:
+        return
+    print(f"Moment:   {answer.moment.label}")
+    print(f"Link:     https://youtu.be/{video_id}?t={answer.moment.start}")
+    print("Evidence:")
+    for line in answer.evidence:
+        print(f"  [L{line.idx}] {clock(line.start)}  {line.text}")
+
+
+def ask(url: str, question: str) -> int:
+    try:
+        video_id = parse_video_id(url)
+        settings = load_settings()
+        embedder_keys = (
+            settings.require("cloudflare_account_id"),
+            settings.require("cloudflare_api_token"),
+        )
+        jina_key = settings.require("jina_api_key")
+        groq_key = settings.require("groq_api_key")
+        client = open_client(settings)
+    except (TranscriptError, ConfigError, StoreError) as exc:
+        print(f"Error: {exc}")
+        return 1
+    try:
+        store = ChunkStore(client)
+        store.ensure_collection()
+        if store.stored_video(video_id) is None:
+            print(f"Error: {video_id} is not indexed. Run: ytrag add {video_id}")
+            return 1
+        with httpx.Client(timeout=TIMEOUT_S) as http:
+            found = retrieve(
+                video_id,
+                question,
+                store=store,
+                embedder=CloudflareEmbedder(*embedder_keys, settings.embed_model, http),
+                jina=JinaReranker(jina_key, settings.rerank_model, http),
+            )
+            answer = answer_question(
+                question,
+                detect_language(question),
+                found.hits,
+                llm=GroqLLM(groq_key, settings.llm_model, http),
+            )
+    except (EmptyQuestion, ProviderError) as exc:
+        print(f"Error: {exc}")
+        return 1
+    except (UnexpectedResponse, ResponseHandlingException) as exc:
+        print(f"Error: Qdrant {type(exc).__name__}: {exc}")
+        return 1
+    finally:
+        client.close()
+    if found.reranked_by == "none":
+        print("Warning:  Jina reranking was not used, so the evidence may be weaker.")
+    print_answer(video_id, answer)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # Piped or redirected output on Windows defaults to cp1252, which cannot print Hindi or Bengali.
     if isinstance(sys.stdout, io.TextIOWrapper):
@@ -242,6 +298,9 @@ def main(argv: list[str] | None = None) -> int:
     find.add_argument("url", help="YouTube link or 11-character video ID of an indexed video")
     find.add_argument("question")
     find.add_argument("--mode", choices=SEARCH_MODES, default="hybrid")
+    question = commands.add_parser("ask", help="answer a question from a video, with a timestamp")
+    question.add_argument("url", help="YouTube link or 11-character video ID of an indexed video")
+    question.add_argument("question")
     args = parser.parse_args(argv)
     if args.command == "transcript":
         return transcript(args.url, args.lang)
@@ -249,4 +308,6 @@ def main(argv: list[str] | None = None) -> int:
         return add(args.url, args.lang)
     if args.command == "search":
         return search(args.url, args.question, args.mode)
+    if args.command == "ask":
+        return ask(args.url, args.question)
     return doctor()

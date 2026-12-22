@@ -60,7 +60,7 @@ def resolve_moment(cited: list[int], allowed: dict[int, Line],
 **`answer.py`.** One Groq call to `openai/gpt-oss-120b`, low reasoning effort, strict `json_schema` output:
 
 ```json
-{"covered": true, "summary": "...", "evidence_lines": [412, 413, 414]}
+{"covered": true, "summary": "...", "evidence_lines": [412, 413, 414], "main_line": 412}
 ```
 
 In strict mode every field is listed in `required` and `additionalProperties` is `false`.
@@ -80,9 +80,9 @@ Prompt rules for the LLM:
 | Binary search mane ki? | `banglish` | Bengali in English letters: "Binary search holo ekta searching technique ja sorted array ke bar bar half e bhag kore." |
 
 - For `hinglish` and `banglish`, use Roman letters only, **even though the captions are often in Devanagari or Bengali script**. State this rule in the prompt and include the matching example above.
-- List the fewest lines that directly support the summary.
+- List every line that supports a fact in the summary, and name in `main_line` the single line where the most direct answer begins. Every fact, including complexity such as O(n), must appear in a cited line.
 
-Lines are sent as `[L412] text`. **No times appear anywhere in the prompt.** Put the fixed instructions first and the transcript last, since Groq does not count cached prompt tokens against the limit. Trim the context to 3,500 tokens by dropping the lowest-ranked chunk.
+Lines are sent as `[L412] text`. **Code never adds a stored time to the prompt** (a line's start or end, or a clock label made from them). Times spoken in the captions or typed in the question are ordinary text. Put the fixed instructions first and the transcript last, since Groq does not count cached prompt tokens against the limit. Trim the context to 3,500 tokens by dropping the lowest-ranked chunk.
 
 After the reply, code does the following:
 
@@ -100,7 +100,7 @@ More Banglish words than Hinglish words means `banglish`. Otherwise any Hinglish
 
 Keep the five "Not covered in this video" messages as fixed strings in code.
 
-**Tests:** invalid, empty, scattered and duplicate line numbers; a video longer than an hour; a test that builds the prompt and fails if it contains any clock-style time or a `start`/`end` value; language detection with 10 examples per language, including "Binary search ka matlab kya hai?" as `hinglish` and "Binary search mane ki?" as `banglish`; a Hinglish or Banglish question over Devanagari captions gives a summary in Roman letters only; the script check retries once and no more.
+**Tests:** invalid, empty, scattered and duplicate line numbers; a video longer than an hour; a test that builds the prompt from lines without spoken times and fails if it contains a clock-style time or any line's `start`/`end` value; language detection with 10 examples per language, including "Binary search ka matlab kya hai?" as `hinglish` and "Binary search mane ki?" as `banglish`; a Hinglish or Banglish question over Devanagari captions gives a summary in Roman letters only; the script check retries once and no more.
 
 **Self-review:** check all of this step's code and tell me what you found.
 
@@ -120,7 +120,7 @@ Lookup order:
 2. **Similar:** nearest cached question with cosine similarity at or above `CACHE_THRESHOLD`, starting at 0.92.
 3. **Guard:** reject a similar match if the two questions differ in a number, or if one contains a word from a contrast group the other lacks. Examples: best/worst/average, min/max, first/last, left/right, before/after, push/pop, not/nahi, time/space, what/why/how with their Hindi, Bengali, Hinglish and Banglish forms. "Best case of binary search" and "worst case of binary search" look almost identical to an embedding model but need different answers.
 
-Store the summary, `covered` and the evidence line numbers. Recalculate the timestamp from the line numbers on every hit, so the rule in `CLAUDE.md` holds for cached answers too. Cache "not covered" results. Never cache errors or results where `reranked_by` is not `jina`.
+Store the summary, `covered`, the evidence line numbers and `main_line`. Recalculate the moment and `also_at` from those line numbers on every hit, so the rule in `CLAUDE.md` holds for cached answers too. Cache "not covered" results. Never cache errors or results where `reranked_by` is not `jina`.
 
 Every answer reports `cache: "exact" | "semantic" | "miss"` and the similarity score.
 

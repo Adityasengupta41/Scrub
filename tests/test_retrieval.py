@@ -265,3 +265,9 @@ def test_retrieve_reranks_hybrid_candidates_from_this_video_only(store: ChunkSto
     assert all(hit.text != "c99 array" for hit in result.hits)
     assert result.question_vector == NEAR
     assert jina.calls == 1
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_hits_carry_their_transcript_lines(store: ChunkStore, mode: SearchMode) -> None:
+    index(store, VIDEO, [("binary search", NEAR)])
+    assert run(store, "binary search", mode).hits[0].lines == (Line(0, 0.0, 30.0, "binary search"),)

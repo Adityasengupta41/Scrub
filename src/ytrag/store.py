@@ -26,7 +26,7 @@ from qdrant_client.models import (
 
 from ytrag.clients import EMBED_DIM, TIMEOUT_S
 from ytrag.config import Settings
-from ytrag.models import Chunk, VideoInfo
+from ytrag.models import Chunk, Line, VideoInfo
 
 COLLECTION = "ytrag_chunks"
 LOCAL_PATH = "./qdrant_data"
@@ -95,6 +95,7 @@ class Hit:
     end: float
     text: str
     score: float
+    lines: tuple[Line, ...] = ()
 
 
 def _hit(point: ScoredPoint) -> Hit:
@@ -108,6 +109,10 @@ def _hit(point: ScoredPoint) -> Hit:
         end=float(payload["end"]),
         text=str(payload["text"]),
         score=point.score,
+        lines=tuple(
+            Line(int(line["idx"]), float(line["start"]), float(line["end"]), str(line["text"]))
+            for line in payload["lines"]
+        ),
     )
 
 

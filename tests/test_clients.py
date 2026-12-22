@@ -8,6 +8,7 @@ from ytrag.clients import (
     EMBED_DIM,
     CloudflareEmbedder,
     CloudflareReranker,
+    GroqLLM,
     JinaReranker,
     ProviderError,
 )
@@ -287,3 +288,74 @@ def test_cloudflare_rejects_reply_without_response_list() -> None:
 
     with pytest.raises(ProviderError, match="Cloudflare: reply has no results list"):
         cloudflare_reranker(handler).rerank("q", ["x"])
+
+
+GROQ_KEY = "gsk-key-xyz"
+SCHEMA: dict[str, object] = {"type": "object"}
+
+
+def groq_reply(content: str | None, finish_reason: str = "stop") -> httpx.Response:
+    message = {"role": "assistant", "content": content}
+    choice = {"index": 0, "finish_reason": finish_reason, "message": message}
+    body = {"id": "x", "object": "chat.completion", "created": 0, "model": "m"}
+    return httpx.Response(200, json={**body, "choices": [choice]})
+
+
+def test_groq_sends_a_strict_schema_and_returns_the_text() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/openai/v1/chat/completions"
+        body = json.loads(request.content)
+        assert body["model"] == "openai/gpt-oss-120b"
+        assert [m["role"] for m in body["messages"]] == ["system", "user"]
+        assert body["reasoning_effort"] == "low"
+        assert body["response_format"]["type"] == "json_schema"
+        assert body["response_format"]["json_schema"]["strict"] is True
+        assert body["response_format"]["json_schema"]["schema"] == SCHEMA
+        return groq_reply('{"a": 1}')
+
+    llm = GroqLLM(GROQ_KEY, "openai/gpt-oss-120b", make_http(handler))
+    assert llm.complete_json("rules", "question", SCHEMA) == '{"a": 1}'
+
+
+@pytest.mark.parametrize("status", [400, 401, 429, 500])
+def test_groq_http_errors_are_not_retried_and_hide_the_key(status: int) -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(status, json={"error": {"message": "Some reason"}})
+
+    with pytest.raises(ProviderError, match="Some reason") as caught:
+        GroqLLM(GROQ_KEY, "m", make_http(handler)).complete_json("s", "u", SCHEMA)
+    assert caught.value.status_code == status
+    assert GROQ_KEY not in str(caught.value)
+    assert len(calls) == 1
+
+
+def test_groq_network_failure_becomes_provider_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("failed", request=request)
+
+    with pytest.raises(ProviderError, match="APIConnectionError"):
+        GroqLLM(GROQ_KEY, "m", make_http(handler)).complete_json("s", "u", SCHEMA)
+
+
+@pytest.mark.parametrize(
+    ("response", "problem"),
+    [
+        (groq_reply(None), "empty"),
+        (groq_reply('{"cov', "length"), "cut off"),
+        (httpx.Response(200, json={"choices": []}), "no choices"),
+        (httpx.Response(200, text="<html>oops</html>"), "no choices"),
+        (
+            httpx.Response(200, content=b"{oops", headers={"content-type": "application/json"}),
+            "not JSON",
+        ),
+    ],
+)
+def test_groq_unusable_replies_become_provider_errors(
+    response: httpx.Response, problem: str
+) -> None:
+    llm = GroqLLM(GROQ_KEY, "m", make_http(lambda request: response))
+    with pytest.raises(ProviderError, match=problem):
+        llm.complete_json("s", "u", SCHEMA)

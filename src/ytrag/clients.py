@@ -1,12 +1,17 @@
-"""Wrappers around the Cloudflare Workers AI and Jina HTTP APIs."""
+"""Wrappers around the Cloudflare Workers AI, Jina and Groq APIs."""
 
+import logging
 import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
+import groq
 import httpx
+from groq.types.chat import ChatCompletion
+
+logger = logging.getLogger(__name__)
 
 CLOUDFLARE_RUN_URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model}"
 JINA_RERANK_URL = "https://api.jina.ai/v1/rerank"
@@ -14,6 +19,8 @@ EMBED_DIM = 1024
 EMBED_BATCH = 32
 TIMEOUT_S = 30.0
 RETRY_WAITS_S = (2.0, 4.0, 8.0)
+# Room for low-effort reasoning plus four sentences in Bengali script.
+MAX_COMPLETION_TOKENS = 1024
 
 
 class ProviderError(Exception):
@@ -194,3 +201,58 @@ class CloudflareReranker:
         result = reply.get("result")
         response = result.get("response") if isinstance(result, dict) else None
         return _scores_in_order("Cloudflare", response, len(texts), "id", "score")
+
+
+def _groq_error(exc: groq.APIError) -> ProviderError:
+    if not isinstance(exc, groq.APIStatusError):
+        return ProviderError(f"Groq: {type(exc).__name__}")
+    error = exc.body.get("error") if isinstance(exc.body, dict) else None
+    detail = str(error.get("message", ""))[:200] if isinstance(error, dict) else ""
+    suffix = f": {detail}" if detail else ""
+    return ProviderError(f"Groq: HTTP {exc.status_code}{suffix}", status_code=exc.status_code)
+
+
+class GroqLLM:
+    def __init__(self, api_key: str, model: str, http: httpx.Client) -> None:
+        # No automatic retries: the free plan allows 100 requests a day for everyone together.
+        self._client = groq.Groq(
+            api_key=api_key, timeout=TIMEOUT_S, max_retries=0, http_client=http
+        )
+        self._model = model
+
+    def complete_json(self, system: str, user: str, schema: dict[str, object]) -> str:
+        """One request. Returns JSON text that Groq's strict mode made to follow the schema."""
+        try:
+            reply = self._client.chat.completions.create(
+                model=self._model,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                reasoning_effort="low",
+                temperature=0,
+                max_completion_tokens=MAX_COMPLETION_TOKENS,
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {"name": "answer", "strict": True, "schema": schema},
+                },
+            )
+        except groq.APIError as exc:
+            raise _groq_error(exc) from None
+        except ValueError:
+            raise ProviderError("Groq: reply was not JSON") from None
+        # The SDK returns plain text, not an error, when a reply is not marked as JSON.
+        if not isinstance(reply, ChatCompletion) or not reply.choices:
+            raise ProviderError("Groq: reply has no choices")
+        if reply.usage is not None:
+            logger.info(
+                "Groq tokens: %d prompt, %d completion",
+                reply.usage.prompt_tokens,
+                reply.usage.completion_tokens,
+            )
+        choice = reply.choices[0]
+        if choice.finish_reason == "length":
+            raise ProviderError("Groq: reply was cut off before it finished")
+        if not choice.message.content:
+            raise ProviderError("Groq: reply was empty")
+        return choice.message.content
