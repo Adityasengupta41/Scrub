@@ -43,3 +43,5 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# So tests can import the evals package from the project root.
+pythonpath = ["."]

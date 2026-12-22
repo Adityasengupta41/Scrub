@@ -196,6 +196,28 @@ def test_jina_empty_texts_makes_no_call() -> None:
     assert reranker(never_called).rerank("q", []) == []
 
 
+def test_jina_reports_tokens_used_from_the_reply() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        results = [{"index": 1, "relevance_score": 0.7}, {"index": 0, "relevance_score": 0.2}]
+        return httpx.Response(200, json={"usage": {"total_tokens": 812}, "results": results})
+
+    reply = reranker(handler).rerank_with_usage("q", ["x", "y"])
+    assert reply.scores == [0.2, 0.7]
+    assert reply.total_tokens == 812
+
+
+@pytest.mark.parametrize("usage", [None, {}, {"total_tokens": "812"}, {"total_tokens": True}])
+def test_jina_missing_or_bad_token_count_is_none(usage: object) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"usage": usage, "results": [{"index": 0, "relevance_score": 0.5}]}
+        )
+
+    reply = reranker(handler).rerank_with_usage("q", ["x"])
+    assert reply.scores == [0.5]
+    assert reply.total_tokens is None
+
+
 @pytest.mark.parametrize(
     "results",
     [

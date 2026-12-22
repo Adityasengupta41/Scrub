@@ -3,6 +3,7 @@
 import math
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol
 
 import httpx
@@ -140,6 +141,20 @@ def _scores_in_order(
     return [scores[i] for i in range(count)]
 
 
+@dataclass(frozen=True)
+class JinaReply:
+    scores: list[float]
+    # usage.total_tokens from the reply, or None if it was missing: Jina's limit is in tokens.
+    total_tokens: int | None
+
+
+def _total_tokens(reply: dict) -> int | None:
+    usage = reply.get("usage")
+    tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
+    valid = isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0
+    return tokens if valid else None
+
+
 class JinaReranker:
     def __init__(self, api_key: str, model: str, http: httpx.Client) -> None:
         self._key = api_key
@@ -147,8 +162,11 @@ class JinaReranker:
         self._http = http
 
     def rerank(self, question: str, texts: list[str]) -> list[float]:
+        return self.rerank_with_usage(question, texts).scores
+
+    def rerank_with_usage(self, question: str, texts: list[str]) -> JinaReply:
         if not texts:
-            return []
+            return JinaReply([], 0)
         body = {
             "model": self._model,
             "query": question,
@@ -158,7 +176,8 @@ class JinaReranker:
         }
         reply = _post_json(self._http, "Jina", JINA_RERANK_URL, self._key, body)
         results = reply.get("results")
-        return _scores_in_order("Jina", results, len(texts), "index", "relevance_score")
+        scores = _scores_in_order("Jina", results, len(texts), "index", "relevance_score")
+        return JinaReply(scores, _total_tokens(reply))
 
 
 class CloudflareReranker:
