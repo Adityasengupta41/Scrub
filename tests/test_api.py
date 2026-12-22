@@ -10,6 +10,7 @@ from youtube_transcript_api import IpBlocked, TranscriptsDisabled, VideoUnavaila
 
 from ytrag.api import create_app
 from ytrag.clients import ProviderError
+from ytrag.store import StoredVideo
 
 VIDEO = "aaaaaaaaaaa"
 OTHER = "bbbbbbbbbbb"
@@ -482,3 +483,19 @@ def test_health_calls_no_service() -> None:
     app = create_app(lambda: nullcontext(None))  # type: ignore[arg-type, return-value]
     response = TestClient(app).get("/api/health")
     assert (response.status_code, response.json()) == (200, {"status": "ok"})
+
+
+def test_asking_reads_the_stored_video_once(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.index(VIDEO)
+    real = world.services.store.stored_video
+    calls: list[str] = []
+
+    def counted(video_id: str) -> StoredVideo | None:
+        calls.append(video_id)
+        return real(video_id)
+
+    monkeypatch.setattr(world.services.store, "stored_video", counted)
+    assert ask(api).status_code == 200
+    assert calls == [VIDEO]

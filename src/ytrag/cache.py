@@ -154,7 +154,7 @@ class AnswerCache:
         reranked_by: RerankedBy,
     ) -> bool:
         """Store an answer. Returns False, storing nothing, if it is not good enough to repeat."""
-        if reranked_by != "jina":
+        if reranked_by != "jina" or answer.unproven:
             return False
         if answer.covered and wrong_script(answer.summary, key.language):
             return False

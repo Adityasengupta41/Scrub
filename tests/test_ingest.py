@@ -257,3 +257,38 @@ def test_collection_has_dense_and_idf_sparse_vectors(client: QdrantClient) -> No
     sparse = info.config.params.sparse_vectors["sparse"]  # type: ignore[index]
     assert dense.size == EMBED_DIM
     assert sparse.modifier == "idf"
+
+
+def test_a_partly_stored_video_is_not_usable_and_is_indexed_again(
+    client: QdrantClient, http: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_upsert, real_delete = client.upsert, client.delete
+    upserts: list[int] = []
+    deletes: list[int] = []
+
+    def upsert_once(*args: object, **kwargs: object) -> object:
+        upserts.append(1)
+        if len(upserts) > 1:
+            raise ConnectionError("lost the store halfway")
+        return real_upsert(*args, **kwargs)  # type: ignore[arg-type]
+
+    def delete_once(*args: object, **kwargs: object) -> object:
+        deletes.append(1)
+        if len(deletes) > 1:
+            raise ConnectionError("still down, so the clean-up fails too")
+        return real_delete(*args, **kwargs)  # type: ignore[arg-type]
+
+    api = FakeTranscriptApi(UPSERT_BATCH * 20)
+    with monkeypatch.context() as broken:
+        broken.setattr(client, "upsert", upsert_once)
+        broken.setattr(client, "delete", delete_once)
+        with pytest.raises(ConnectionError):
+            run(client, http, api)
+
+    store = ChunkStore(client)
+    assert store.count(VIDEO_ID) == UPSERT_BATCH
+    assert store.stored_video(VIDEO_ID) is None
+    again = run(client, http, api)
+    assert not again.already_indexed
+    assert store.stored_video(VIDEO_ID) is not None
+    assert len(store.lines(VIDEO_ID)) == UPSERT_BATCH * 20

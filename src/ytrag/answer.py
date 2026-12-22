@@ -130,10 +130,12 @@ class Answer:
     evidence: tuple[Line, ...]
     main_line: int | None  # the line `moment` was chosen by; None only when not covered
     also_at: tuple[Moment, ...]  # other places the evidence points to, in video order
+    # The LLM claimed an answer but gave no valid evidence, so another try may do better.
+    unproven: bool = False
 
 
-def not_covered(language: Language) -> Answer:
-    return Answer(False, NOT_COVERED[language], language, None, (), None, ())
+def not_covered(language: Language, *, unproven: bool = False) -> Answer:
+    return Answer(False, NOT_COVERED[language], language, None, (), None, (), unproven)
 
 
 def estimate_tokens(text: str) -> int:
@@ -197,17 +199,18 @@ def _parse_reply(text: str) -> LLMReply:
         raise ProviderError("Groq: reply did not match the answer schema") from None
 
 
-def _ask_once(prompt: Prompt, language: Language, llm: JsonLLM) -> Answer | None:
-    """One LLM call. None means the reply gives no answer that the transcript supports."""
+def _ask_once(prompt: Prompt, language: Language, llm: JsonLLM) -> Answer:
+    """One LLM call. Not covered if the reply gives no answer that the transcript supports."""
     reply = _parse_reply(llm.complete_json(prompt.system, prompt.user, ANSWER_SCHEMA))
     main_line = pick_main_line(
         reply.evidence_lines, reply.main_line, prompt.allowed, prompt.ranked_chunks
     )
-    if not reply.covered or main_line is None:
-        return None
+    if not reply.covered:
+        return not_covered(language)
     summary = _without_clock_text(reply.summary)
-    if not summary:
-        return None
+    if main_line is None or not summary:
+        logger.warning("The LLM claimed an answer without valid evidence or without a summary")
+        return not_covered(language, unproven=True)
     cited = sorted(set(reply.evidence_lines) & prompt.allowed.keys())
     evidence = tuple(prompt.allowed[i] for i in cited)
     moment, also_at = resolve_moments(reply.evidence_lines, main_line, prompt.allowed)
@@ -223,7 +226,7 @@ def _retry_script(first: Answer, question: str, hits: Sequence[Hit], llm: JsonLL
     except ProviderError as exc:
         logger.warning("Summary is in the wrong script for %s; retry failed: %s", language, exc)
         return first
-    if second is None:
+    if not second.covered:
         logger.warning("Summary is in the wrong script for %s; retry had no answer", language)
         return first
     if wrong_script(second.summary, language):
@@ -238,8 +241,6 @@ def answer_question(
     if not hits:
         return not_covered(language)
     first = _ask_once(build_prompt(question, language, hits), language, llm)
-    if first is None:
-        return not_covered(language)
-    if wrong_script(first.summary, language):
+    if first.covered and wrong_script(first.summary, language):
         return _retry_script(first, question, hits, llm)
     return first

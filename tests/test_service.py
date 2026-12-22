@@ -1,7 +1,9 @@
+import json
 from collections.abc import Iterator
 
 import pytest
 from fakes import World
+from qdrant_client.common.client_exceptions import ResourceExhaustedResponse
 
 from ytrag.cache import COLLECTION as CACHE
 from ytrag.clients import ProviderError
@@ -88,3 +90,25 @@ def test_an_unknown_video_and_an_empty_question_are_refused(world: World) -> Non
         ask(world.services, OTHER, QUESTION)
     with pytest.raises(EmptyQuestion):
         ask(world.services, VIDEO, "  ")
+
+
+@pytest.mark.parametrize(("summary", "cited"), [("It halves.", [9999]), ("", [3])])
+def test_a_claimed_answer_without_evidence_is_not_stored(
+    world: World, monkeypatch: pytest.MonkeyPatch, summary: str, cited: list[int]
+) -> None:
+    bad = {"covered": True, "summary": summary, "evidence_lines": cited, "main_line": cited[0]}
+    with monkeypatch.context() as broken:
+        broken.setattr(world.llm, "complete_json", lambda *args: json.dumps(bad))
+        assert not ask(world.services, VIDEO, QUESTION).answer.covered
+    again = ask(world.services, VIDEO, QUESTION)
+    assert (again.cache.status, again.answer.covered) == ("miss", True)
+
+
+def test_a_rate_limited_cache_does_not_lose_the_answer(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object) -> None:
+        raise ResourceExhaustedResponse("slow down", 3)
+
+    monkeypatch.setattr(world.services.cache, "save", fail)
+    assert ask(world.services, VIDEO, QUESTION).answer.covered

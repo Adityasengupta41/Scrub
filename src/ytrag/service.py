@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import httpx
+from qdrant_client.common.client_exceptions import ResourceExhaustedResponse
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from ytrag.answer import PROMPT_VERSION, Answer, JsonLLM, answer_question
@@ -23,7 +24,8 @@ from ytrag.transcript import TranscriptLister
 
 logger = logging.getLogger(__name__)
 
-QDRANT_ERRORS = (UnexpectedResponse, ResponseHandlingException)
+# ResourceExhaustedResponse is a 429 with a Retry-After header; it is not an UnexpectedResponse.
+QDRANT_ERRORS = (UnexpectedResponse, ResponseHandlingException, ResourceExhaustedResponse)
 TranscriptSource = Literal["youtube", "uploaded"]
 STAGES = ("embed", "search", "rerank", "llm", "total")
 
@@ -117,14 +119,17 @@ def ask(
     question: str,
     language: Language | None = None,
     before_new_answer: Callable[[], None] = _allow,
+    video: StoredVideo | None = None,
 ) -> Asked:
     """Answer from the cache, or by searching and one LLM call.
 
     `before_new_answer` runs only when the cache has no answer; it may raise to stop there.
+    `video` saves a lookup when the caller has already read it from the store.
     """
     timings_ms = dict.fromkeys(STAGES, 0)
     with _timed(timings_ms, "total"):
-        video = services.store.stored_video(video_id)
+        if video is None:
+            video = services.store.stored_video(video_id)
         if video is None:
             raise NotIndexed(video_id)
         key = _cache_key(video_id, video, language or detect_language(question))

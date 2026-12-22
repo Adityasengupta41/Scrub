@@ -328,13 +328,14 @@ def ask(
 ) -> AnswerReply:
     video_id = parse_video_id(body.video_id)
     # Half a transcript would give, and cache, a wrong "not covered".
-    _usable_video(services, jobs, video_id)
+    video = _usable_video(services, jobs, video_id)
     asked = service.ask(
         services,
         video_id,
         body.question,
         body.language,
         before_new_answer=lambda: limits.take_answer(session_id, ip),
+        video=video,
     )
     reply = _answer_reply(asked)
     try:

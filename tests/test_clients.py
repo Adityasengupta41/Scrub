@@ -6,6 +6,7 @@ import pytest
 
 from ytrag.clients import (
     EMBED_DIM,
+    RERANK_TIMEOUT_S,
     CloudflareEmbedder,
     CloudflareReranker,
     GroqLLM,
@@ -359,3 +360,30 @@ def test_groq_unusable_replies_become_provider_errors(
     llm = GroqLLM(GROQ_KEY, "m", make_http(lambda request: response))
     with pytest.raises(ProviderError, match=problem):
         llm.complete_json("s", "u", SCHEMA)
+
+
+def test_embed_does_not_wait_for_a_used_up_daily_limit() -> None:
+    calls: list[int] = []
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        message = "you have used up your daily free allocation of 10,000 neurons"
+        return httpx.Response(429, json={"errors": [{"message": message}]})
+
+    client = CloudflareEmbedder(ACCOUNT, TOKEN, "m", make_http(handler), sleep=waits.append)
+    with pytest.raises(ProviderError) as caught:
+        client.embed(["a"])
+    assert caught.value.daily_limit
+    assert (calls, waits) == ([1], [])
+
+
+def test_jina_has_a_shorter_timeout() -> None:
+    timeouts: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={"results": [{"index": 0, "relevance_score": 0.5}]})
+
+    reranker(handler).rerank("q", ["x"])
+    assert timeouts == [RERANK_TIMEOUT_S]

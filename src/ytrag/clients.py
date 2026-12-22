@@ -19,6 +19,8 @@ JINA_RERANK_URL = "https://api.jina.ai/v1/rerank"
 EMBED_DIM = 1024
 EMBED_BATCH = 32
 TIMEOUT_S = 30.0
+# Shorter, because an answer without reranking is better than a long wait. Jina is tried twice.
+RERANK_TIMEOUT_S = 10.0
 RETRY_WAITS_S = (2.0, 4.0, 8.0)
 # Room for low-effort reasoning plus four sentences in Bengali script.
 MAX_COMPLETION_TOKENS = 1024
@@ -37,7 +39,9 @@ class ProviderError(Exception):
 
     @property
     def retryable(self) -> bool:
-        return self.status_code is not None and (self.status_code == 429 or self.status_code >= 500)
+        if self.status_code is None or self.daily_limit:
+            return False
+        return self.status_code == 429 or self.status_code >= 500
 
     @property
     def daily_limit(self) -> bool:
@@ -58,11 +62,18 @@ def _error_detail(response: httpx.Response) -> str:
     return str(body.get("detail", ""))[:200]
 
 
-def _post_json(http: httpx.Client, provider: str, url: str, token: str, body: dict) -> dict:
+def _post_json(
+    http: httpx.Client,
+    provider: str,
+    url: str,
+    token: str,
+    body: dict,
+    timeout_s: float = TIMEOUT_S,
+) -> dict:
     # Errors name the provider, not the URL: the Cloudflare URL contains the account ID.
     try:
         response = http.post(
-            url, headers={"Authorization": f"Bearer {token}"}, json=body, timeout=TIMEOUT_S
+            url, headers={"Authorization": f"Bearer {token}"}, json=body, timeout=timeout_s
         )
     except httpx.HTTPError as exc:
         raise ProviderError(f"{provider}: {type(exc).__name__}") from None
@@ -191,7 +202,9 @@ class JinaReranker:
             "top_n": len(texts),
             "return_documents": False,
         }
-        reply = _post_json(self._http, "Jina", JINA_RERANK_URL, self._key, body)
+        reply = _post_json(
+            self._http, "Jina", JINA_RERANK_URL, self._key, body, timeout_s=RERANK_TIMEOUT_S
+        )
         results = reply.get("results")
         scores = _scores_in_order("Jina", results, len(texts), "index", "relevance_score")
         return JinaReply(scores, _total_tokens(reply))

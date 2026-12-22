@@ -161,6 +161,7 @@ def _payload(source: Source, chunk: Chunk, index_version: int) -> dict[str, obje
             for line in chunk.lines
         ],
         "index_version": index_version,
+        "complete": False,  # add_chunks sets it to True once every chunk is stored
     }
 
 
@@ -181,16 +182,19 @@ class ChunkStore:
         )
 
     def stored_video(self, video_id: str) -> StoredVideo | None:
-        """What a video's chunks were stored with, or None if it has no chunks."""
+        """What a video's chunks were stored with, or None if it has none or only some of them."""
         records, _ = self._client.scroll(
             COLLECTION,
             scroll_filter=_video_filter(video_id),
             limit=1,
-            with_payload=["index_version", "title", "language", "caption_type"],
+            with_payload=["index_version", "title", "language", "caption_type", "complete"],
         )
         if not records:
             return None
         payload = records[0].payload or {}
+        # Videos stored before this field existed do not have it, and count as complete.
+        if payload.get("complete") is False:
+            return None
         version = payload.get("index_version")
         title = payload.get("title")
         language = payload.get("language")
@@ -249,6 +253,10 @@ class ChunkStore:
         ]
         for i in range(0, len(points), UPSERT_BATCH):
             self._client.upsert(COLLECTION, points=points[i : i + UPSERT_BATCH])
+        # Last, so a crash or a lost connection before this leaves the video marked as partial.
+        self._client.set_payload(
+            COLLECTION, payload={"complete": True}, points=_video_filter(source.video.video_id)
+        )
 
     def search_dense(self, video_id: str, dense: list[float], limit: int) -> list[Hit]:
         response = self._client.query_points(
