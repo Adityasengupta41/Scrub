@@ -15,7 +15,7 @@ def test_no_line_is_lost_and_none_is_split() -> None:
         assert all(line in lines for line in chunk.lines)
 
 
-def test_chunks_are_about_a_minute_and_overlap_about_ten_seconds() -> None:
+def test_chunks_are_about_the_target_length_and_overlap_about_ten_seconds() -> None:
     chunks = chunk_lines(even_lines(200))
     assert len(chunks) > 1
     for chunk in chunks:
@@ -42,7 +42,8 @@ def test_line_longer_than_target_is_its_own_chunk() -> None:
 
 
 def test_long_pause_does_not_make_a_chunk_of_only_repeated_lines() -> None:
-    lines = [Line(0, 0, 5, "a"), Line(1, 50, 58, "b"), Line(2, 200, 205, "c")]
+    t = TARGET_SECONDS
+    lines = [Line(0, 0, 5, "a"), Line(1, t - 10, t - 2, "b"), Line(2, t + 140, t + 145, "c")]
     chunks = chunk_lines(lines)
     assert [[line.idx for line in c.lines] for c in chunks] == [[0, 1], [2]]
 

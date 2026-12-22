@@ -1,9 +1,12 @@
-"""Score retrieval on the covered golden questions. Run: uv run python -m evals.run_retrieval
+"""Score retrieval on the covered questions of a question set.
+
+Run: uv run python -m evals.run_retrieval [--set golden|holdout] [--candidates N]
 
 Five setups: dense, sparse, hybrid, hybrid + rerank (Jina), hybrid + Cloudflare rerank.
 Provider replies are cached in evals/.cache/, so a second run costs no quota.
 """
 
+import argparse
 import hashlib
 import io
 import json
@@ -12,7 +15,7 @@ import sys
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -43,7 +46,11 @@ from ytrag.store import ChunkStore, Hit, StoreError, open_client
 from ytrag.transcript import base_language
 
 EVALS_DIR = Path(__file__).parent
-GOLDEN_PATH = EVALS_DIR / "golden.jsonl"
+# Question set name -> (file, results file stem). The held-out set is only for the final check.
+QUESTION_SETS = {
+    "golden": (EVALS_DIR / "golden.jsonl", "retrieval"),
+    "holdout": (EVALS_DIR / "holdout.jsonl", "retrieval_holdout"),
+}
 CACHE_DIR = EVALS_DIR / ".cache"
 RESULTS_DIR = EVALS_DIR / "results"
 
@@ -312,6 +319,8 @@ class CachedReranker:
     cache: JsonCache
     live_calls: int = 0
     live_tokens: int = 0
+    # Tokens of every call, cached or live, so cost per question is known without spending quota.
+    tokens_per_call: list[int] = field(default_factory=list)
 
     def rerank(self, question: str, texts: list[str]) -> TimedScores:
         """Scores in input order, and the seconds the live call took (cached or not)."""
@@ -323,6 +332,8 @@ class CachedReranker:
             self.cache.put(key, entry)
             self.live_calls += 1
             self.live_tokens += reply.tokens or 0
+        if entry["tokens"] is not None:
+            self.tokens_per_call.append(entry["tokens"])
         return TimedScores(entry["scores"], entry["seconds"], entry["tokens"])
 
 
@@ -339,12 +350,18 @@ def score_hits(hits: list[Hit], gold: list[Span], latency_s: float) -> Outcome:
 
 
 def timed_search(
-    question: GoldQuestion, mode: SearchMode, store: ChunkStore, embedder: CachedEmbedder
+    question: GoldQuestion,
+    mode: SearchMode,
+    candidates: int,
+    store: ChunkStore,
+    embedder: CachedEmbedder,
 ) -> tuple[list[Hit], float]:
     """Hits and seconds, counting the live embedding time instead of the cache read."""
     spent_before, charged_before = embedder.meter.spent_s, embedder.meter.charged_s
     started = time.perf_counter()
-    found = search(question.video_id, question.question, mode, store=store, embedder=embedder)
+    found = search(
+        question.video_id, question.question, mode, candidates, store=store, embedder=embedder
+    )
     wall = time.perf_counter() - started
     spent = embedder.meter.spent_s - spent_before
     charged = embedder.meter.charged_s - charged_before
@@ -368,6 +385,7 @@ def reranked_outcome(
 
 def run_question(
     question: GoldQuestion,
+    candidates: int,
     store: ChunkStore,
     embedder: CachedEmbedder,
     jina: CachedReranker,
@@ -375,7 +393,7 @@ def run_question(
 ) -> dict[str, Outcome]:
     outcomes: dict[str, Outcome] = {}
     for name, mode in SEARCH_SETUPS:
-        hits, seconds = timed_search(question, mode, store, embedder)
+        hits, seconds = timed_search(question, mode, candidates, store, embedder)
         outcomes[name] = score_hits(hits, question.gold, seconds)
     hybrid = outcomes["hybrid"]
     hybrid_s = hybrid.latency_ms / 1000
@@ -419,7 +437,11 @@ def hit_json(hit: Hit) -> dict:
 
 
 def build_report(
-    golden: GoldenSet, results: list[QuestionResult], settings: Settings, live: dict
+    question_set: str,
+    golden: GoldenSet,
+    results: list[QuestionResult],
+    settings: Settings,
+    run: dict,
 ) -> dict:
     covered = golden.covered
     setups = {}
@@ -445,15 +467,17 @@ def build_report(
             CLOUDFLARE_SETUP: settings.rerank_fallback_model,
         },
         "vector_store": f"qdrant {settings.qdrant_mode}",
-        "candidates": CANDIDATES,
+        "question_set": question_set,
+        "candidates": run["candidates"],
         "kept_after_rerank": KEEP,
         "questions": {
-            "in_golden_set": golden.total,
+            "in_question_set": golden.total,
             "evaluated_covered": len(covered),
             "human_checked": sum(q.human_checked for q in covered),
             "labelled_by": sorted({q.labelled_by for q in covered}),
         },
-        "live_calls_this_run": live,
+        "live_calls_this_run": run["live"],
+        "jina_tokens_per_question": run["jina_tokens_per_question"],
         "setups": setups,
         "groups": groups,
         "questions_detail": [
@@ -549,16 +573,20 @@ def render_markdown(report: dict) -> str:
             "so this is not a human-labelled set."
         )
     live = report["live_calls_this_run"]
+    tokens = report["jina_tokens_per_question"]
+    tokens_text = f"{tokens:,.0f}" if tokens is not None else "n/a"
     lines = [
         "# Retrieval evaluation",
         "",
         f"- Date: {report['date']}",
-        f"- Questions: {total} covered questions (of {q['in_golden_set']} in the golden set).",
+        f"- Questions: {total} covered questions (of {q['in_question_set']} in the "
+        f"{report['question_set']} set).",
         f"- Labels: {labels}",
         f"- Embedding: `{models['embedding']}`. Vector store: {report['vector_store']}.",
         f"- `{JINA_SETUP}`: Jina `{models[JINA_SETUP]}`. "
         f"`{CLOUDFLARE_SETUP}`: `{models[CLOUDFLARE_SETUP]}`. "
-        "The two never stand in for each other here.",
+        "The two never stand in for each other here. The app does not use Cloudflare "
+        "reranking, which measured worse than no reranking; its row keeps that visible.",
         f"- Rerank setups score the hybrid top {report['candidates']}; the app keeps the top "
         f"{report['kept_after_rerank']}, so Hit@5 is what the app sees.",
         "- A chunk is correct if it overlaps `gold_start`–`gold_end` or a `gold_extra` range.",
@@ -566,6 +594,7 @@ def render_markdown(report: dict) -> str:
         "its live call took, not the cache read. Waits for rate limits are not counted.",
         f"- Live calls this run: {live['embedding']} embedding, {live['jina']} Jina "
         f"({live['jina_tokens']} tokens), {live['cloudflare']} Cloudflare rerank.",
+        f"- Jina tokens per question (mean, cached calls included): {tokens_text}.",
         f"- With {total} questions, one question is about {100 / total:.1f} points. "
         "A gap of one or two questions is noise, not an improvement.",
         "",
@@ -599,7 +628,14 @@ def caption_languages(store: ChunkStore, video_ids: set[str]) -> dict[str, str]:
     return languages
 
 
-def evaluate(settings: Settings, golden: GoldenSet, store: ChunkStore, http: httpx.Client) -> dict:
+def evaluate(
+    settings: Settings,
+    question_set: str,
+    golden: GoldenSet,
+    candidates: int,
+    store: ChunkStore,
+    http: httpx.Client,
+) -> dict:
     account = settings.require("cloudflare_account_id")
     token = settings.require("cloudflare_api_token")
     jina_key = settings.require("jina_api_key")
@@ -626,32 +662,64 @@ def evaluate(settings: Settings, golden: GoldenSet, store: ChunkStore, http: htt
     results = []
     for number, question in enumerate(golden.covered, start=1):
         print(f"  {number}/{len(golden.covered)} {question.id}", file=sys.stderr)
-        outcomes = run_question(question, store, embedder, jina, cloudflare)
+        outcomes = run_question(question, candidates, store, embedder, jina, cloudflare)
         results.append(QuestionResult(question, languages[question.video_id], outcomes))
-    live = {
-        "embedding": embedder.meter.live_calls,
-        "jina": jina.live_calls,
-        "jina_tokens": jina.live_tokens,
-        "cloudflare": cloudflare.live_calls,
+    run = {
+        "candidates": candidates,
+        "live": {
+            "embedding": embedder.meter.live_calls,
+            "jina": jina.live_calls,
+            "jina_tokens": jina.live_tokens,
+            "cloudflare": cloudflare.live_calls,
+        },
+        "jina_tokens_per_question": mean_or_none(jina.tokens_per_call),
     }
-    return build_report(golden, results, settings, live)
+    return build_report(question_set, golden, results, settings, run)
 
 
-def write_results(report: dict) -> str:
+def mean_or_none(values: Sequence[int]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def write_results(report: dict, stem: str) -> str:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     markdown = render_markdown(report)
-    (RESULTS_DIR / "retrieval.json").write_text(
+    (RESULTS_DIR / f"{stem}.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    (RESULTS_DIR / "retrieval.md").write_text(markdown, encoding="utf-8")
+    (RESULTS_DIR / f"{stem}.md").write_text(markdown, encoding="utf-8")
     return markdown
 
 
-def main() -> int:
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return value
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="python -m evals.run_retrieval")
+    parser.add_argument("--set", dest="question_set", choices=QUESTION_SETS, default="golden")
+    parser.add_argument(
+        "--candidates",
+        type=positive_int,
+        default=CANDIDATES,
+        help=f"hybrid results the rerankers score (default: {CANDIDATES})",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")
+    args = parse_args(argv)
+    path, stem = QUESTION_SETS[args.question_set]
+    if not path.exists():
+        print(f"Error: {path.name} does not exist.")
+        return 1
     try:
-        golden = load_golden(GOLDEN_PATH)
+        golden = load_golden(path)
         settings = load_settings()
         client = open_client(settings)
     except (EvalStopped, ConfigError, StoreError) as exc:
@@ -659,7 +727,9 @@ def main() -> int:
         return 1
     try:
         with httpx.Client(timeout=TIMEOUT_S) as http:
-            report = evaluate(settings, golden, ChunkStore(client), http)
+            report = evaluate(
+                settings, args.question_set, golden, args.candidates, ChunkStore(client), http
+            )
     except (EvalStopped, ConfigError, ProviderError) as exc:
         print(f"Stopped: {exc}")
         return 1
@@ -668,7 +738,7 @@ def main() -> int:
         return 1
     finally:
         client.close()
-    print(write_results(report))
+    print(write_results(report, stem))
     return 0
 
 

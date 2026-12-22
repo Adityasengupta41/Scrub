@@ -16,6 +16,8 @@ from evals.run_retrieval import (
     TokenPacer,
     groups_of,
     load_golden,
+    mean_or_none,
+    parse_args,
     reorder,
     retry_rate_limits,
 )
@@ -155,6 +157,36 @@ def test_rerank_cache_saves_the_second_call_and_keeps_the_live_time(tmp_path: Pa
     assert inner.calls == 1
     assert reply == TimedScores([1.0, 2.0], 0.25, 10)
     assert (first.live_calls, second.live_calls) == (1, 0)
+
+
+def test_tokens_are_counted_for_cached_calls_too(tmp_path: Path) -> None:
+    inner = CountingReranker()
+    path = tmp_path / "rerank.json"
+    CachedReranker(inner, "m", JsonCache(path)).rerank("q", ["a"])  # type: ignore[arg-type]
+
+    cached = CachedReranker(inner, "m", JsonCache(path))  # type: ignore[arg-type]
+    cached.rerank("q", ["a"])
+
+    assert inner.calls == 1
+    assert cached.tokens_per_call == [10]
+    assert cached.live_tokens == 0
+
+
+def test_mean_tokens_of_no_calls_is_none() -> None:
+    assert mean_or_none([]) is None
+    assert mean_or_none([10, 20]) == 15
+
+
+def test_candidates_and_question_set_options() -> None:
+    args = parse_args(["--set", "holdout", "--candidates", "30"])
+    assert (args.question_set, args.candidates) == ("holdout", 30)
+    assert parse_args([]).question_set == "golden"
+
+
+@pytest.mark.parametrize("bad", [["--candidates", "0"], ["--set", "other"]])
+def test_bad_options_are_refused(bad: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        parse_args(bad)
 
 
 def test_rerank_cache_key_includes_the_model(tmp_path: Path) -> None:

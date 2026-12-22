@@ -176,80 +176,71 @@ def hits(count: int) -> list[Hit]:
 
 SERVER_ERROR = ProviderError("Jina: HTTP 503", status_code=503)
 RATE_LIMIT = ProviderError("Jina: HTTP 429", status_code=429)
-QUOTA_FINISHED = ProviderError("Jina: HTTP 402", status_code=402)
 NETWORK = ProviderError("Jina: ConnectError")
-CF_DOWN = ProviderError("Cloudflare: HTTP 500", status_code=500)
 
 
-def rerank(jina: ScriptedReranker, cloudflare: ScriptedReranker, count: int = 20) -> Reranked:
-    return rerank_hits("q", hits(count), jina=jina, cloudflare=cloudflare)
+def rerank(jina: ScriptedReranker, count: int = 20) -> Reranked:
+    return rerank_hits("q", hits(count), jina=jina)
 
 
 def test_jina_scores_reorder_and_keep_the_top_five() -> None:
-    jina, cloudflare = ScriptedReranker(None), ScriptedReranker()
+    jina = ScriptedReranker(None)
 
-    result = rerank(jina, cloudflare)
+    result = rerank(jina)
 
     assert result.reranked_by == "jina"
     assert [hit.text for hit in result.hits] == ["c19", "c18", "c17", "c16", "c15"]
     assert [hit.score for hit in result.hits] == [19.0, 18.0, 17.0, 16.0, 15.0]
     assert [hit.start for hit in result.hits] == [570.0, 540.0, 510.0, 480.0, 450.0]
-    assert (jina.calls, cloudflare.calls) == (1, 0)
+    assert jina.calls == 1
 
 
 @pytest.mark.parametrize("first_failure", [SERVER_ERROR, RATE_LIMIT, NETWORK])
 def test_jina_failing_once_is_retried(first_failure: ProviderError) -> None:
-    jina, cloudflare = ScriptedReranker(first_failure, None), ScriptedReranker()
+    jina = ScriptedReranker(first_failure, None)
 
-    result = rerank(jina, cloudflare)
+    result = rerank(jina)
 
     assert result.reranked_by == "jina"
-    assert (jina.calls, cloudflare.calls) == (2, 0)
+    assert result.hits[0].text == "c19"
+    assert jina.calls == 2
 
 
 @pytest.mark.parametrize("failure", [SERVER_ERROR, RATE_LIMIT, NETWORK])
-def test_jina_failing_twice_falls_back_to_cloudflare(failure: ProviderError) -> None:
-    jina, cloudflare = ScriptedReranker(failure, failure), ScriptedReranker(None)
+def test_jina_failing_twice_keeps_the_hybrid_order_and_scores(failure: ProviderError) -> None:
+    jina = ScriptedReranker(failure, failure)
 
-    result = rerank(jina, cloudflare)
-
-    assert result.reranked_by == "cloudflare"
-    assert result.hits[0].text == "c19"
-    assert (jina.calls, cloudflare.calls) == (2, 1)
-
-
-@pytest.mark.parametrize("status", [401, 402, 403])
-def test_finished_quota_or_bad_key_falls_back_without_a_retry(status: int) -> None:
-    failure = ProviderError(f"Jina: HTTP {status}", status_code=status)
-    jina, cloudflare = ScriptedReranker(failure), ScriptedReranker(None)
-
-    result = rerank(jina, cloudflare)
-
-    assert result.reranked_by == "cloudflare"
-    assert (jina.calls, cloudflare.calls) == (1, 1)
-
-
-def test_both_failing_keeps_the_hybrid_order_and_scores() -> None:
-    jina, cloudflare = ScriptedReranker(SERVER_ERROR, SERVER_ERROR), ScriptedReranker(CF_DOWN)
-
-    result = rerank(jina, cloudflare)
+    result = rerank(jina)
 
     assert result.reranked_by == "none"
     assert result.hits == hits(20)[:5]
+    assert jina.calls == 2
+
+
+@pytest.mark.parametrize("status", [401, 402, 403])
+def test_finished_quota_or_bad_key_keeps_the_hybrid_order_without_a_retry(status: int) -> None:
+    failure = ProviderError(f"Jina: HTTP {status}", status_code=status)
+    jina = ScriptedReranker(failure)
+
+    result = rerank(jina)
+
+    assert result.reranked_by == "none"
+    assert result.hits == hits(20)[:5]
+    assert jina.calls == 1
 
 
 def test_fewer_hits_than_five_are_all_kept() -> None:
-    result = rerank(ScriptedReranker(None), ScriptedReranker(), count=3)
+    result = rerank(ScriptedReranker(None), count=3)
     assert [hit.text for hit in result.hits] == ["c2", "c1", "c0"]
 
 
 def test_no_hits_calls_no_reranker() -> None:
-    jina, cloudflare = ScriptedReranker(), ScriptedReranker()
+    jina = ScriptedReranker()
 
-    result = rerank_hits("q", [], jina=jina, cloudflare=cloudflare)
+    result = rerank_hits("q", [], jina=jina)
 
     assert result == Reranked([], "none")
-    assert (jina.calls, cloudflare.calls) == (0, 0)
+    assert jina.calls == 0
 
 
 def test_equal_scores_keep_the_hybrid_order() -> None:
@@ -257,7 +248,7 @@ def test_equal_scores_keep_the_hybrid_order() -> None:
         def rerank(self, question: str, texts: list[str]) -> list[float]:
             return [0.5] * len(texts)
 
-    result = rerank_hits("q", hits(8), jina=Flat(), cloudflare=ScriptedReranker())
+    result = rerank_hits("q", hits(8), jina=Flat())
     assert [hit.text for hit in result.hits] == ["c0", "c1", "c2", "c3", "c4"]
 
 
@@ -266,9 +257,7 @@ def test_retrieve_reranks_hybrid_candidates_from_this_video_only(store: ChunkSto
     index(store, OTHER, [("c99 array", NEAR)])
     jina = ScriptedReranker(None)
 
-    result = retrieve(
-        VIDEO, "array", store=store, embedder=FakeEmbedder(), jina=jina, cloudflare=jina
-    )
+    result = retrieve(VIDEO, "array", store=store, embedder=FakeEmbedder(), jina=jina)
 
     assert result.reranked_by == "jina"
     assert len(result.hits) == 5

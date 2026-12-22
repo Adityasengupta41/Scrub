@@ -10,9 +10,9 @@ from ytrag.text import sparse_vector
 
 SearchMode = Literal["dense", "sparse", "hybrid"]
 SEARCH_MODES: tuple[str, ...] = get_args(SearchMode)
-# Jina and Cloudflare score on different scales, so a score only means something next to
-# the name of the model that gave it.
-RerankedBy = Literal["jina", "cloudflare", "none"]
+# Reranker and hybrid scores are on different scales, so a score only means something next to
+# what gave it. Cloudflare reranking is not used here: it measured worse than no reranking.
+RerankedBy = Literal["jina", "none"]
 CANDIDATES = 20
 KEEP = 5
 
@@ -30,7 +30,7 @@ class SearchResult:
 
 @dataclass(frozen=True)
 class Reranked:
-    # Each hit's score is the reranker's score, or the hybrid score when reranked_by is "none".
+    # Each hit's score is Jina's score, or the hybrid score when reranked_by is "none".
     hits: list[Hit]
     reranked_by: RerankedBy
 
@@ -82,13 +82,6 @@ def _jina_scores(question: str, texts: list[str], jina: Reranker) -> list[float]
     return None
 
 
-def _cloudflare_scores(question: str, texts: list[str], cloudflare: Reranker) -> list[float] | None:
-    try:
-        return cloudflare.rerank(question, texts)
-    except ProviderError:
-        return None
-
-
 def _by_score(hits: list[Hit], scores: list[float], keep: int) -> list[Hit]:
     rescored = [replace(hit, score=score) for hit, score in zip(hits, scores, strict=True)]
     # sorted() is stable, so equal scores keep the hybrid order.
@@ -101,19 +94,14 @@ def rerank_hits(
     keep: int = KEEP,
     *,
     jina: Reranker,
-    cloudflare: Reranker,
 ) -> Reranked:
-    """Jina, tried twice; then Cloudflare; then the hybrid order unchanged."""
+    """Jina, tried twice; if it still fails, the hybrid order unchanged."""
     if not hits:
         return Reranked([], "none")
-    texts = [hit.text for hit in hits]
-    scores = _jina_scores(question, texts, jina)
-    if scores is not None:
-        return Reranked(_by_score(hits, scores, keep), "jina")
-    scores = _cloudflare_scores(question, texts, cloudflare)
-    if scores is not None:
-        return Reranked(_by_score(hits, scores, keep), "cloudflare")
-    return Reranked(hits[:keep], "none")
+    scores = _jina_scores(question, [hit.text for hit in hits], jina)
+    if scores is None:
+        return Reranked(hits[:keep], "none")
+    return Reranked(_by_score(hits, scores, keep), "jina")
 
 
 def retrieve(
@@ -123,9 +111,8 @@ def retrieve(
     store: ChunkStore,
     embedder: Embedder,
     jina: Reranker,
-    cloudflare: Reranker,
 ) -> Retrieved:
     """Hybrid top 20, reranked, top 5."""
     found = search(video_id, question, "hybrid", CANDIDATES, store=store, embedder=embedder)
-    reranked = rerank_hits(question, found.hits, jina=jina, cloudflare=cloudflare)
+    reranked = rerank_hits(question, found.hits, jina=jina)
     return Retrieved(reranked.hits, reranked.reranked_by, found.question_vector)

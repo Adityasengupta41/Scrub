@@ -20,7 +20,7 @@ from ytrag.transcript import (
 )
 
 # Raise this when chunking, embedding or payload changes, so old videos are indexed again.
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 
 Stage = Literal["fetching", "chunking", "embedding", "storing", "ready"]
 

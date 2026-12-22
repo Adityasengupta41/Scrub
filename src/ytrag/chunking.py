@@ -1,10 +1,11 @@
-"""Group transcript lines into overlapping chunks of about a minute."""
+"""Group transcript lines into overlapping chunks of about 45 seconds."""
 
 from collections.abc import Sequence
 
 from ytrag.models import Chunk, Line
 
-TARGET_SECONDS = 60.0
+# 45 s beat 60 s and 90 s in evals/EXPERIMENTS.md.
+TARGET_SECONDS = 45.0
 OVERLAP_SECONDS = 10.0
 
 
