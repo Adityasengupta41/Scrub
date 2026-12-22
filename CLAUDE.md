@@ -53,7 +53,7 @@ Windows, Command Prompt, uv, Python 3.13, `.venv` in the project root. Package c
 | Dense embeddings | Cloudflare Workers AI `@cf/baai/bge-m3`, 1024 dimensions |
 | Keyword vectors | Own tokenizer in `text.py`, Qdrant sparse vectors with IDF |
 | Vector store | Qdrant: `:memory:` in tests, local folder for Days 1–3, Cloud from Day 4 |
-| Reranker | Jina API `jina-reranker-v3.5`, fallback Cloudflare `@cf/baai/bge-reranker-base` |
+| Reranker | Jina API `jina-reranker-v3.5`. No fallback reranker: if Jina fails, keep the hybrid order and set `reranked_by` to `none` (Cloudflare reranking measured worse than none) |
 | LLM | Groq `openai/gpt-oss-120b`, strict JSON schema |
 | API | FastAPI |
 
