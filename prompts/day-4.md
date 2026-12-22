@@ -23,6 +23,8 @@ Result of the day: a public URL. The backend goes live **before** the frontend, 
 
 ## Step 4.2: Deploy the backend to Render
 
+My Qdrant Cloud cluster is in AWS sa-east-1 (São Paulo). Each question makes several Qdrant calls, so the server goes in Render's US East region (`virginia`), which is closer to it than Singapore. Before choosing, check Render's current list of regions and tell me if a closer one exists.
+
 Write `render.yaml`:
 
 ```yaml
@@ -31,7 +33,7 @@ services:
     name: ytrag
     runtime: python
     plan: free
-    region: singapore
+    region: virginia
     buildCommand: uv sync --frozen --no-dev
     startCommand: uv run --no-sync uvicorn ytrag.api:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
@@ -69,6 +71,7 @@ When it is live, test the public URL and report each result:
 4. An uncovered question.
 5. A brand-new YouTube URL. Expect either success or a clean `TRANSCRIPT_BLOCKED` message.
 6. The same new video through pasted transcript text.
+7. The visitor's IP address: log X-Forwarded-For for one real request and confirm the last address is my real IP, not one of Render's proxies. If it isn't, fix which address the limits use before sharing the link.
 
 **Self-review:** check all of this step's code and tell me what you found.
 

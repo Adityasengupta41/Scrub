@@ -13,7 +13,7 @@ question
   → embed question                Cloudflare
   → similar cache match           Qdrant   hit: return now, no LLM call
   → hybrid search, top 20         Qdrant
-  → rerank, top 5                 Jina     best score too low: "not covered", no LLM call
+  → rerank, top 5                 Jina     (no score cut-off: Step 3.4 measured it and left it out)
   → summary + line numbers        Groq     the only LLM call
   → check line numbers            code     none valid: "not covered"
   → line numbers to seconds       code
