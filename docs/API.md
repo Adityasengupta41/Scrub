@@ -196,12 +196,14 @@ Header `X-Session-Id: 3f0c1b9e-5a7d-4c86-9b1e-2d6f8a4e7c10`
 - `cache` is `exact`, `semantic` or `miss`. `similarity` is how close the nearest stored question
   is, from 0 to 1, or `null` if there was none.
 - `timings_ms` has `0` for a step that did not run. The same question asked again took 30 ms.
+- The server spends at most about 38 seconds on a question. If the time runs out before there is an
+  answer, the reply is `503` with `BUSY`.
 - `transcript_source` is `youtube`, or `uploaded` when a visitor pasted the transcript. Show a notice
   for `uploaded`: nobody has checked that the text belongs to the video.
 
 Limits on new answers. Answers from the cache never count. Neither does a question that fails before
-the LLM is called, for example because the search failed. Once the LLM has been called, the question
-counts, even if the LLM then fails.
+the LLM is called, for example because the search failed or the time ran out. Once the LLM has been
+called, the question counts, even if the LLM then fails.
 
 | Limit | Per | Error |
 |---|---|---|

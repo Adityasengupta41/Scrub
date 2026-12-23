@@ -3,7 +3,8 @@
 from dataclasses import dataclass, replace
 from typing import Literal, get_args
 
-from ytrag.clients import ProviderError, Reranker
+from ytrag.clients import RERANK_TIMEOUT_S, ProviderError, Reranker
+from ytrag.deadline import MIN_CALL_S, has_time
 from ytrag.ingest import Embedder
 from ytrag.store import ChunkStore, Hit
 from ytrag.text import sparse_vector
@@ -80,7 +81,10 @@ def _fails_again(exc: ProviderError) -> bool:
 
 
 def _jina_scores(question: str, texts: list[str], jina: Reranker) -> list[float] | None:
-    for _ in range(2):
+    for attempt in range(2):
+        # Even if the second try hangs, there must be time left for the LLM.
+        if attempt and not has_time(RERANK_TIMEOUT_S + MIN_CALL_S):
+            return None
         try:
             return jina.rerank(question, texts)
         except ProviderError as exc:
@@ -102,7 +106,7 @@ def rerank_hits(
     *,
     jina: Reranker,
 ) -> Reranked:
-    """Jina, tried twice; if it still fails, the hybrid order unchanged."""
+    """Jina, tried twice if there is time; if it still fails, the hybrid order unchanged."""
     if not hits:
         return Reranked([], "none")
     scores = _jina_scores(question, [hit.text for hit in hits], jina)

@@ -1,6 +1,7 @@
 """Semantic cache: reuse the answer to the same, or nearly the same, question about a video.
 
-Only line numbers are stored, never times. Code works the times out again on every hit.
+Only line numbers and their text are stored, never times. Code works the times out again on every
+hit, from the transcript stored now.
 """
 
 import json
@@ -23,8 +24,15 @@ from qdrant_client.models import (
 from ytrag.answer import Answer, not_covered, wrong_script
 from ytrag.clients import EMBED_DIM
 from ytrag.guard import may_share_answer, normalize_question
+from ytrag.models import Line
 from ytrag.retrieval import RerankedBy
-from ytrag.store import QDRANT_WRITE_TIMEOUT_S, ChunkStore, ensure_indexes
+from ytrag.store import (
+    QDRANT_WRITE_TIMEOUT_S,
+    SAVE_TIMEOUT_S,
+    ChunkStore,
+    ensure_indexes,
+    qdrant_timeout,
+)
 from ytrag.text import Language
 from ytrag.timestamps import resolve_moments
 
@@ -109,7 +117,9 @@ class AnswerCache:
 
     def find_exact(self, key: CacheKey, question: str) -> Lookup | None:
         """Needs no question vector, so it can run before the question is embedded."""
-        records = self._client.retrieve(COLLECTION, ids=[_point_id(key, question)])
+        records = self._client.retrieve(
+            COLLECTION, ids=[_point_id(key, question)], timeout=qdrant_timeout()
+        )
         answer = self._answer(key, records[0].payload or {}) if records else None
         return Lookup("exact", 1.0, answer) if answer is not None else None
 
@@ -121,6 +131,7 @@ class AnswerCache:
             query_filter=_key_filter(key),
             limit=SIMILAR_CANDIDATES,
             with_payload=True,
+            timeout=qdrant_timeout(),
         ).points
         for point in points:
             if point.score < CACHE_THRESHOLD:
@@ -134,13 +145,23 @@ class AnswerCache:
         return Lookup("miss", points[0].score if points else None, None)
 
     def _answer(self, key: CacheKey, payload: dict) -> Answer | None:
-        """The stored answer with fresh times, or None if a cited line is no longer stored."""
+        """The stored answer with fresh times, or None if a cited line is no longer stored.
+
+        Also None for an answer stored without the text of its lines, so it is made again.
+        """
         if not payload["covered"]:
             return not_covered(key.language)
         cited, main_line = payload["evidence_lines"], payload["main_line"]
-        lines = self._store.lines(key.video_id)
-        if any(idx not in lines for idx in cited):
+        texts = payload.get("evidence_texts")
+        if texts is None:
             return None
+        times = self._store.line_times(key.video_id, (key.index_version, key.caption_language))
+        lines: dict[int, Line] = {}
+        for idx, text in zip(cited, texts, strict=True):
+            span = times.get(idx)
+            if span is None:
+                return None
+            lines[idx] = Line(idx, *span, text)
         start_line = payload.get("start_line")  # absent from answers stored before it existed
         moment, also_at = resolve_moments(cited, main_line, lines, start_line)
         return Answer(
@@ -173,9 +194,10 @@ class AnswerCache:
             "covered": answer.covered,
             "summary": answer.summary,
             "evidence_lines": [line.idx for line in answer.evidence],
+            "evidence_texts": [line.text for line in answer.evidence],
             "main_line": answer.main_line,
             "start_line": answer.start_line,
         }
         point = PointStruct(id=_point_id(key, question), vector=question_vector, payload=payload)
-        self._client.upsert(COLLECTION, points=[point])
+        self._client.upsert(COLLECTION, points=[point], timeout=qdrant_timeout(SAVE_TIMEOUT_S))
         return True

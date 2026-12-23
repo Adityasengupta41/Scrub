@@ -1,8 +1,11 @@
 """Every Qdrant call: the chunk collection, and writing, searching and removing chunks."""
 
+import math
 import threading
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from array import array
+from collections import OrderedDict
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -27,6 +30,7 @@ from qdrant_client.models import (
 
 from ytrag.clients import EMBED_DIM
 from ytrag.config import Settings
+from ytrag.deadline import call_timeout
 from ytrag.models import Chunk, Line, VideoInfo
 
 COLLECTION = "ytrag_chunks"
@@ -36,6 +40,9 @@ LOCAL_PATH = "./qdrant_data"
 QDRANT_TIMEOUT_S = 10
 # For setting up collections and writing a video's chunks: slower, and in the background.
 QDRANT_WRITE_TIMEOUT_S = 30
+# For saving an answer that is ready to be sent.
+SAVE_TIMEOUT_S = 3
+TIMED_VIDEOS = 20  # videos whose line times are kept in memory
 UPSERT_BATCH = 64
 SCROLL_PAGE = 256
 # Fixed so the same video and chunk always get the same point ID, on any machine.
@@ -84,6 +91,11 @@ def open_client(settings: Settings) -> QdrantClient:
                 "Stop the server first."
             ) from None
         raise
+
+
+def qdrant_timeout(own_s: int = QDRANT_TIMEOUT_S) -> int:
+    """Rounded down to whole seconds, because Qdrant's client drops the decimals."""
+    return int(call_timeout(own_s))
 
 
 def ensure_indexes(
@@ -164,6 +176,60 @@ def _hit(point: ScoredPoint) -> Hit:
     )
 
 
+class LineTimes:
+    """Start and end of every line of a video, at 16 bytes a line."""
+
+    def __init__(self, spans: Iterable[tuple[int, float, float]]) -> None:
+        self._starts, self._ends = array("d"), array("d")
+        for idx, start, end in spans:
+            missing = idx + 1 - len(self._starts)
+            if missing > 0:
+                self._starts.extend([math.nan] * missing)
+                self._ends.extend([math.nan] * missing)
+            self._starts[idx], self._ends[idx] = start, end
+
+    def __len__(self) -> int:
+        return len(self._starts)
+
+    def get(self, idx: int) -> tuple[float, float] | None:
+        """None if the video has no such line."""
+        if not 0 <= idx < len(self._starts) or math.isnan(self._starts[idx]):
+            return None
+        return self._starts[idx], self._ends[idx]
+
+
+class _TimesMemory:
+    """The line times of the videos used last. The least recently used one is dropped first."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._videos: OrderedDict[str, tuple[Hashable, LineTimes]] = OrderedDict()
+        self._forgotten = 0
+
+    def get(self, video_id: str, version: Hashable) -> tuple[LineTimes | None, int]:
+        """The times if they are of this version, and a mark that `put` needs."""
+        with self._lock:
+            stored_version, times = self._videos.get(video_id, (None, None))
+            if times is None or stored_version != version:
+                return None, self._forgotten
+            self._videos.move_to_end(video_id)
+            return times, self._forgotten
+
+    def put(self, video_id: str, version: Hashable, times: LineTimes, mark: int) -> None:
+        with self._lock:
+            if mark != self._forgotten:  # a video changed while these were being read
+                return
+            self._videos[video_id] = (version, times)
+            self._videos.move_to_end(video_id)
+            if len(self._videos) > TIMED_VIDEOS:
+                self._videos.popitem(last=False)
+
+    def forget(self, video_id: str) -> None:
+        with self._lock:
+            self._forgotten += 1
+            self._videos.pop(video_id, None)
+
+
 def _sparse_query(indices: list[int]) -> SparseVector:
     return SparseVector(indices=indices, values=[1.0] * len(indices))
 
@@ -191,6 +257,7 @@ def _payload(source: Source, chunk: Chunk, index_version: int) -> dict[str, obje
 class ChunkStore:
     def __init__(self, client: QdrantClient) -> None:
         self._client = client
+        self._times = _TimesMemory()
 
     def ensure_collection(self) -> None:
         if not self._client.collection_exists(COLLECTION):
@@ -209,6 +276,7 @@ class ChunkStore:
             scroll_filter=_video_filter(video_id),
             limit=1,
             with_payload=["index_version", "title", "language", "caption_type", "complete"],
+            timeout=qdrant_timeout(),
         )
         if not records:
             return None
@@ -232,7 +300,29 @@ class ChunkStore:
 
     def lines(self, video_id: str) -> dict[int, Line]:
         """The video's whole stored transcript, by line number."""
-        lines: dict[int, Line] = {}
+        payloads = self._payloads(video_id, ["lines"])
+        return {line.idx: line for payload in payloads for line in _lines(payload)}
+
+    def line_times(self, video_id: str, version: Hashable) -> LineTimes:
+        """The times of the video's lines, read from Qdrant only the first time.
+
+        `version` says which transcript is meant. Another process may have replaced the one that
+        is in memory, and then the version differs.
+        """
+        times, mark = self._times.get(video_id, version)
+        if times is None:
+            fields = ["lines[].idx", "lines[].start", "lines[].end"]
+            times = LineTimes(
+                (int(line["idx"]), float(line["start"]), float(line["end"]))
+                for payload in self._payloads(video_id, fields)
+                for line in payload["lines"]
+            )
+            if len(times):
+                self._times.put(video_id, version, times, mark)
+        return times
+
+    def _payloads(self, video_id: str, fields: list[str]) -> Iterator[dict[str, Any]]:
+        """These fields of every chunk of the video."""
         offset = None
         while True:
             records, offset = self._client.scroll(
@@ -240,19 +330,23 @@ class ChunkStore:
                 scroll_filter=_video_filter(video_id),
                 limit=SCROLL_PAGE,
                 offset=offset,
-                with_payload=["lines"],
+                with_payload=fields,
+                timeout=qdrant_timeout(),
             )
             for record in records:
-                lines.update((line.idx, line) for line in _lines(record.payload or {}))
+                yield record.payload or {}
             if offset is None:
-                return lines
+                return
 
     def delete_video(self, video_id: str) -> None:
-        self._client.delete(
-            COLLECTION,
-            points_selector=FilterSelector(filter=_video_filter(video_id)),
-            timeout=QDRANT_WRITE_TIMEOUT_S,
-        )
+        try:
+            self._client.delete(
+                COLLECTION,
+                points_selector=FilterSelector(filter=_video_filter(video_id)),
+                timeout=QDRANT_WRITE_TIMEOUT_S,
+            )
+        finally:
+            self._times.forget(video_id)  # a delete that timed out may still have happened
 
     def add_chunks(
         self,
@@ -287,6 +381,7 @@ class ChunkStore:
             points=_video_filter(source.video.video_id),
             timeout=QDRANT_WRITE_TIMEOUT_S,
         )
+        self._times.forget(source.video.video_id)
 
     def search_dense(self, video_id: str, dense: list[float], limit: int) -> list[Hit]:
         response = self._client.query_points(
@@ -296,6 +391,7 @@ class ChunkStore:
             query_filter=_video_filter(video_id),
             limit=limit,
             with_payload=True,
+            timeout=qdrant_timeout(),
         )
         return [_hit(point) for point in response.points]
 
@@ -307,6 +403,7 @@ class ChunkStore:
             query_filter=_video_filter(video_id),
             limit=limit,
             with_payload=True,
+            timeout=qdrant_timeout(),
         )
         return [_hit(point) for point in response.points]
 
@@ -329,5 +426,6 @@ class ChunkStore:
             query=FusionQuery(fusion=Fusion.RRF),
             limit=limit,
             with_payload=True,
+            timeout=qdrant_timeout(),
         )
         return [_hit(point) for point in response.points]

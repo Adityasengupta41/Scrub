@@ -22,6 +22,7 @@ from ytrag.clients import (
     Reranker,
 )
 from ytrag.config import Settings
+from ytrag.deadline import MIN_CALL_S, OutOfTime, has_time
 from ytrag.history import HistoryStore
 from ytrag.ingest import Embedder
 from ytrag.retrieval import RerankedBy, embed_question, rerank_hits, search_with_vector
@@ -34,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 # QdrantException covers a 429 with a Retry-After header, which is not an UnexpectedResponse.
 QDRANT_ERRORS = (UnexpectedResponse, ResponseHandlingException, QdrantException)
+# A failed save must not lose an answer that is ready.
+SAVE_ERRORS = (*QDRANT_ERRORS, OutOfTime)
 TranscriptSource = Literal["youtube", "uploaded"]
 STAGES = ("embed", "search", "rerank", "llm", "total")
 
@@ -129,7 +132,7 @@ def _with_best_start(question: str, answer: Answer, jina: Reranker) -> Answer:
     windows = start_windows(answer.evidence)
     try:
         scores = jina.rerank(question, [" ".join(line.text for line in w) for w in windows])
-    except ProviderError as exc:
+    except (ProviderError, OutOfTime) as exc:
         logger.warning("The moment starts by the main line: %s", exc)
         return answer
     start_line = pick_start_line(windows, scores, main_line)
@@ -189,7 +192,7 @@ def _ask(
         return cached.answer, cached, None
 
     give_back = before_new_answer()
-    found = None
+    llm_may_run = False
     try:
         with _timed(timings_ms, "search"):
             hits = search_with_vector(
@@ -197,8 +200,11 @@ def _ask(
             )
         with _timed(timings_ms, "rerank"):
             found = rerank_hits(question, hits, jina=services.jina)
+        if not has_time(MIN_CALL_S):
+            raise OutOfTime("Too little time is left for the LLM.")
+        llm_may_run = True
     finally:
-        if found is None:
+        if not llm_may_run:
             give_back()
     with _timed(timings_ms, "llm"):
         answer = answer_question(question, key.language, found.hits, llm=services.llm)
@@ -206,6 +212,6 @@ def _ask(
         answer = _with_best_start(question, answer, services.jina)
     try:
         services.cache.save(key, question, vector, answer, found.reranked_by)
-    except QDRANT_ERRORS as exc:
+    except SAVE_ERRORS as exc:
         logger.warning("The answer could not be cached: %s", type(exc).__name__)
     return answer, cached, found.reranked_by

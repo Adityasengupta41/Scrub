@@ -1,7 +1,8 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
@@ -12,9 +13,10 @@ from qdrant_client.http.exceptions import ResponseHandlingException
 from ytrag.answer import not_covered
 from ytrag.cache import AnswerCache, CacheKey
 from ytrag.config import Settings
+from ytrag.deadline import time_budget
 from ytrag.history import HistoryStore
 from ytrag.models import Chunk, Line, VideoInfo
-from ytrag.store import ChunkStore, Source, StoreError, open_client
+from ytrag.store import TIMED_VIDEOS, ChunkStore, LineTimes, Source, StoreError, open_client
 
 # Every field the app filters or sorts by, written out so a dropped index fails the test.
 EXPECTED_INDEXES = {
@@ -155,10 +157,6 @@ KEY = CacheKey("aaaaaaaaaaa", "en", 1, 1, "en")
         lambda client: ChunkStore(client).search_hybrid("aaaaaaaaaaa", VECTOR, [1], 5),
         lambda client: AnswerCache(client, ChunkStore(client)).find_exact(KEY, "why?"),
         lambda client: AnswerCache(client, ChunkStore(client)).find_similar(KEY, "why?", VECTOR),
-        lambda client: AnswerCache(client, ChunkStore(client)).save(
-            KEY, "why?", VECTOR, not_covered("en"), "jina"
-        ),
-        lambda client: HistoryStore(client).add("s", "aaaaaaaaaaa", "why?", {}),
         lambda client: HistoryStore(client).recent("s", None, 5),
         lambda client: HistoryStore(client).clear("s"),
     ],
@@ -169,6 +167,25 @@ def test_calls_a_student_waits_for_give_up_after_ten_seconds(
     with pytest.raises(ResponseHandlingException):
         call(cloud_client)
     assert sent == [10]
+
+
+def test_saving_a_ready_answer_gives_up_after_three_seconds(
+    cloud_client: QdrantClient, sent: list[float]
+) -> None:
+    cache = AnswerCache(cloud_client, ChunkStore(cloud_client))
+    with pytest.raises(ResponseHandlingException):
+        cache.save(KEY, "why?", VECTOR, not_covered("en"), "jina")
+    with pytest.raises(ResponseHandlingException):
+        HistoryStore(cloud_client).add("s", "aaaaaaaaaaa", "why?", {})
+    assert sent == [3, 3]
+
+
+def test_the_time_left_reaches_qdrant_in_whole_seconds(
+    cloud_client: QdrantClient, sent: list[float]
+) -> None:
+    with time_budget(5.9), pytest.raises(ResponseHandlingException):
+        ChunkStore(cloud_client).stored_video("aaaaaaaaaaa")
+    assert sent == [5]
 
 
 def test_indexing_writes_may_take_longer(
@@ -185,3 +202,64 @@ def test_indexing_writes_may_take_longer(
     with pytest.raises(ResponseHandlingException):  # now from marking the video complete
         store.add_chunks(source, chunks, [VECTOR], [([1], [1.0])], 1)
     assert sent == [30, 30, 30]
+
+
+class CountingStore(ChunkStore):
+    """Counts the reads of line times from Qdrant."""
+
+    def __init__(self) -> None:
+        super().__init__(QdrantClient(":memory:"))
+        self.reads: list[str] = []
+        self.during_read: Callable[[], None] = lambda: None
+        self.ensure_collection()
+
+    def _payloads(self, video_id: str, fields: list[str]) -> Iterator[dict[str, Any]]:
+        self.reads.append(video_id)
+        yield from super()._payloads(video_id, fields)
+        self.during_read()
+
+    def index(self, video_id: str, start: float = 0.0) -> None:
+        source = Source(VideoInfo(video_id, "Title", None), "en", "automatic")
+        chunks = [Chunk(0, (Line(0, start, start + 4.0, "hello"),))]
+        self.add_chunks(source, chunks, [VECTOR], [([1], [1.0])], 1)
+
+
+def test_line_times_have_no_entry_for_missing_lines() -> None:
+    times = LineTimes([(3, 12.0, 16.0), (0, 0.0, 4.0)])
+    assert [times.get(i) for i in (0, 3)] == [(0.0, 4.0), (12.0, 16.0)]
+    assert [times.get(i) for i in (-1, 1, 2, 4)] == [None] * 4
+
+
+def test_the_least_recently_used_video_is_dropped_first() -> None:
+    store = CountingStore()
+    videos = [f"video{i:06d}" for i in range(TIMED_VIDEOS + 1)]
+    for video_id in videos:
+        store.index(video_id)
+    for video_id in videos[:-1]:
+        store.line_times(video_id, 1)
+    store.line_times(videos[0], 1)  # now the second video is the oldest
+    store.line_times(videos[-1], 1)
+    assert store.reads == videos
+    store.line_times(videos[0], 1)
+    assert store.reads == videos
+    store.line_times(videos[1], 1)
+    assert store.reads == [*videos, videos[1]]
+
+
+def test_a_video_indexed_again_has_its_times_read_again() -> None:
+    store = CountingStore()
+    store.index("aaaaaaaaaaa")
+    assert store.line_times("aaaaaaaaaaa", 1).get(0) == (0.0, 4.0)
+    store.index("aaaaaaaaaaa", start=100.0)
+    assert store.line_times("aaaaaaaaaaa", 1).get(0) == (100.0, 104.0)
+    store.delete_video("aaaaaaaaaaa")
+    assert store.line_times("aaaaaaaaaaa", 1).get(0) is None
+
+
+def test_times_read_while_the_video_changed_are_not_kept() -> None:
+    store = CountingStore()
+    store.index("aaaaaaaaaaa")
+    store.during_read = lambda: store.index("aaaaaaaaaaa", start=100.0)
+    store.line_times("aaaaaaaaaaa", 1)
+    store.during_read = lambda: None
+    assert store.line_times("aaaaaaaaaaa", 1).get(0) == (100.0, 104.0)

@@ -181,10 +181,12 @@ def test_no_time_is_stored(cache: AnswerCache, client: QdrantClient) -> None:
         "covered",
         "summary",
         "evidence_lines",
+        "evidence_texts",
         "main_line",
         "start_line",
     }
     assert payload["evidence_lines"] == [50, 51, 200]
+    assert payload["evidence_texts"] == ["line 50", "line 51", "line 200"]
 
 
 def test_a_hit_takes_its_times_from_the_transcript_stored_now(
@@ -235,3 +237,45 @@ def test_store_lines_reads_every_page(store: ChunkStore, monkeypatch: pytest.Mon
     monkeypatch.setattr("ytrag.store.SCROLL_PAGE", 7)
     assert store.lines(VIDEO) == LINES
     assert store.lines(OTHER) == {}
+
+
+def test_hits_read_the_line_times_from_qdrant_once(
+    cache: AnswerCache, client: QdrantClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache.save(KEY, QUESTION, VECTOR, covered(), "jina")
+    asked_for: list[object] = []
+    real = client.scroll
+
+    def counted(*args: object, **kwargs: object) -> object:
+        asked_for.append(kwargs["with_payload"])
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(client, "scroll", counted)
+    answers = [lookup(cache, KEY, question, VECTOR).answer for question in (QUESTION, REWORDED)]
+    assert answers == [covered(), covered()]
+    assert asked_for == [["lines[].idx", "lines[].start", "lines[].end"]]  # never the text
+
+
+def test_times_of_a_transcript_replaced_by_another_process_are_not_used(
+    cache: AnswerCache, client: QdrantClient
+) -> None:
+    cache.save(KEY, QUESTION, VECTOR, covered(), "jina")
+    assert lookup(cache, KEY, QUESTION, VECTOR).answer == covered()
+    later = {i: Line(i, line.start + 100, line.end + 100, line.text) for i, line in LINES.items()}
+    index(ChunkStore(client), VIDEO, later)  # another store, as in `ytrag add` on a laptop
+    english = replace(KEY, caption_language="en")
+    cache.save(english, QUESTION, VECTOR, covered(), "jina")
+    answer = lookup(cache, english, QUESTION, VECTOR).answer
+    assert answer is not None and answer.moment is not None
+    assert answer.moment.start == 462
+
+
+def test_an_answer_stored_without_the_text_of_its_lines_is_a_miss(
+    cache: AnswerCache, client: QdrantClient
+) -> None:
+    cache.save(KEY, QUESTION, VECTOR, covered(), "jina")
+    point = client.scroll(COLLECTION)[0][0]
+    client.delete_payload(COLLECTION, keys=["evidence_texts"], points=[point.id])
+    assert lookup(cache, KEY, QUESTION, VECTOR).answer is None
+    cache.save(KEY, QUESTION, VECTOR, covered(), "jina")  # as the app does after a miss
+    assert lookup(cache, KEY, QUESTION, VECTOR).answer == covered()

@@ -12,6 +12,8 @@ import groq
 import httpx
 from groq.types.chat import ChatCompletion
 
+from ytrag.deadline import MIN_CALL_S, call_timeout, has_budget, has_time
+
 logger = logging.getLogger(__name__)
 
 CLOUDFLARE_RUN_URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model}"
@@ -22,6 +24,7 @@ TIMEOUT_S = 30.0
 # Shorter, because an answer without reranking is better than a long wait. Jina is tried twice.
 RERANK_TIMEOUT_S = 10.0
 RETRY_WAITS_S = (2.0, 4.0, 8.0)
+QUESTION_RETRY_WAITS_S = (1.0,)  # while a student is waiting
 # Room for low-effort reasoning plus four sentences in Bengali script.
 MAX_COMPLETION_TOKENS = 1024
 
@@ -70,10 +73,11 @@ def _post_json(
     body: dict,
     timeout_s: float = TIMEOUT_S,
 ) -> dict:
+    timeout = call_timeout(timeout_s)
     # Errors name the provider, not the URL: the Cloudflare URL contains the account ID.
     try:
         response = http.post(
-            url, headers={"Authorization": f"Bearer {token}"}, json=body, timeout=timeout_s
+            url, headers={"Authorization": f"Bearer {token}"}, json=body, timeout=timeout
         )
     except httpx.HTTPError as exc:
         raise ProviderError(f"{provider}: {type(exc).__name__}") from None
@@ -113,11 +117,11 @@ class CloudflareEmbedder:
         return vectors
 
     def _embed_batch_with_retry(self, texts: list[str]) -> list[list[float]]:
-        for wait in RETRY_WAITS_S:
+        for wait in QUESTION_RETRY_WAITS_S if has_budget() else RETRY_WAITS_S:
             try:
                 return self._embed_batch(texts)
             except ProviderError as exc:
-                if not exc.retryable:
+                if not exc.retryable or not has_time(wait + MIN_CALL_S):
                     raise
             self._sleep(wait)
         return self._embed_batch(texts)
@@ -270,6 +274,7 @@ class GroqLLM:
                     "type": "json_schema",
                     "json_schema": {"name": "answer", "strict": True, "schema": schema},
                 },
+                timeout=call_timeout(TIMEOUT_S),
             )
         except groq.APIError as exc:
             raise _groq_error(exc) from None

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ytrag.clients import ProviderError
+from ytrag.deadline import OutOfTime
 from ytrag.limits import DailyBudgetUsed, LimitReached
 from ytrag.service import NotIndexed, StillIndexing, UploadRefused
 from ytrag.transcript import (
@@ -117,5 +118,7 @@ def error_reply(exc: Exception) -> ErrorReply:
             return DAILY_LIMIT
         case ProviderError():
             return DAILY_LIMIT if exc.daily_limit else BUSY
+        case OutOfTime():
+            return BUSY
         case _:
             return UNEXPECTED

@@ -18,6 +18,7 @@ from ytrag import service
 from ytrag.cache import CacheStatus
 from ytrag.clients import ProviderError
 from ytrag.config import load_settings
+from ytrag.deadline import QUESTION_BUDGET_S, OutOfTime, time_budget
 from ytrag.errors import BUSY, UNEXPECTED, ErrorCode, ErrorReply, error_reply
 from ytrag.ingest import Stage, ingest, is_current
 from ytrag.jobs import Failure, IndexJobs
@@ -25,6 +26,7 @@ from ytrag.limits import DailyBudgetUsed, LimitReached, Limits
 from ytrag.models import Line
 from ytrag.service import (
     QDRANT_ERRORS,
+    SAVE_ERRORS,
     Asked,
     NotIndexed,
     Services,
@@ -327,21 +329,22 @@ def ask(
     ip: ClientIp,
 ) -> AnswerReply:
     video_id = parse_video_id(body.video_id)
-    # Half a transcript would give, and cache, a wrong "not covered".
-    video = _usable_video(services, jobs, video_id)
-    asked = service.ask(
-        services,
-        video_id,
-        body.question,
-        body.language,
-        before_new_answer=lambda: limits.take_answer(session_id, ip),
-        video=video,
-    )
-    reply = _answer_reply(asked)
-    try:
-        services.history.add(session_id, video_id, body.question, reply.model_dump())
-    except QDRANT_ERRORS as exc:
-        logger.warning("The question could not be added to history: %s", type(exc).__name__)
+    with time_budget(QUESTION_BUDGET_S):
+        # Half a transcript would give, and cache, a wrong "not covered".
+        video = _usable_video(services, jobs, video_id)
+        asked = service.ask(
+            services,
+            video_id,
+            body.question,
+            body.language,
+            before_new_answer=lambda: limits.take_answer(session_id, ip),
+            video=video,
+        )
+        reply = _answer_reply(asked)
+        try:
+            services.history.add(session_id, video_id, body.question, reply.model_dump())
+        except SAVE_ERRORS as exc:
+            logger.warning("The question could not be added to history: %s", type(exc).__name__)
     return reply
 
 
@@ -373,7 +376,7 @@ def _json(reply: ErrorReply) -> JSONResponse:
 
 
 def _on_known_error(request: Request, exc: Exception) -> JSONResponse:
-    if isinstance(exc, ProviderError):
+    if isinstance(exc, ProviderError | OutOfTime):
         logger.warning("%s %s failed: %s", request.method, request.url.path, exc)
     return _json(error_reply(exc))
 
@@ -424,6 +427,7 @@ def create_app(
     for known in (
         TranscriptError,
         ProviderError,
+        OutOfTime,
         NotIndexed,
         StillIndexing,
         UploadRefused,

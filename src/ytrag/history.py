@@ -16,7 +16,12 @@ from qdrant_client.models import (
     PointStruct,
 )
 
-from ytrag.store import QDRANT_WRITE_TIMEOUT_S, ensure_indexes
+from ytrag.store import (
+    QDRANT_WRITE_TIMEOUT_S,
+    SAVE_TIMEOUT_S,
+    ensure_indexes,
+    qdrant_timeout,
+)
 
 COLLECTION = "ytrag_history"
 INDEXES = {
@@ -67,7 +72,7 @@ class HistoryStore:
             "answer": answer,
         }
         point = PointStruct(id=str(uuid.uuid4()), vector={}, payload=payload)
-        self._client.upsert(COLLECTION, points=[point])
+        self._client.upsert(COLLECTION, points=[point], timeout=qdrant_timeout(SAVE_TIMEOUT_S))
 
     def recent(self, session_id: str, video_id: str | None, limit: int) -> list[HistoryItem]:
         """This visitor's questions, newest first."""

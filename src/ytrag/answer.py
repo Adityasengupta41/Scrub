@@ -9,6 +9,7 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ytrag.clients import ProviderError
+from ytrag.deadline import MIN_CALL_S, has_time
 from ytrag.models import Line
 from ytrag.store import Hit
 from ytrag.text import Language, has_bengali, has_devanagari
@@ -271,10 +272,13 @@ def _retry_script(first: Answer, question: str, hits: Sequence[Hit], llm: JsonLL
 def answer_question(
     question: str, language: Language, hits: Sequence[Hit], *, llm: JsonLLM
 ) -> Answer:
-    """One LLM call, or two when the first summary is in the wrong script."""
+    """One LLM call, or two when the first summary is in the wrong script and there is time."""
     if not hits:
         return not_covered(language)
     first = _ask_once(build_prompt(question, language, hits), language, llm)
-    if first.covered and wrong_script(first.summary, language):
-        return _retry_script(first, question, hits, llm)
-    return first
+    if not first.covered or not wrong_script(first.summary, language):
+        return first
+    if not has_time(MIN_CALL_S):
+        logger.warning("Summary is in the wrong script for %s; no time for a retry", language)
+        return first
+    return _retry_script(first, question, hits, llm)
