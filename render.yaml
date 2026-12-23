@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: ytrag
+    runtime: python
+    plan: free
+    region: virginia
+    buildCommand: uv sync --frozen --no-dev
+    startCommand: uv run --no-sync uvicorn ytrag.api:app --host 0.0.0.0 --port $PORT --workers 1 --no-access-log
+    healthCheckPath: /api/health
+    envVars:
+      # uv installs its own Python. Render's docs do not say that files outside the project
+      # folder survive from the build to the running server, so keep it inside.
+      - key: UV_PYTHON_INSTALL_DIR
+        value: /opt/render/project/src/.uv-python
+      - key: QDRANT_MODE
+        value: cloud
+      - key: GROQ_API_KEY
+        sync: false
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: JINA_API_KEY
+        sync: false

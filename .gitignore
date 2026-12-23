@@ -12,6 +12,9 @@ wheels/
 # Virtual environments
 .venv/
 
+# uv's own Python, kept in the project folder on Render
+.uv-python/
+
 # Tool caches
 .pytest_cache/
 .ruff_cache/

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Ask questions about a YouTube tutorial and jump to the moment that answers them."
 readme = "README.md"
 authors = [
-    { name = "Aditya Sengupta", email = "aditya.sengupta2006@gmail.com" }
+    { name = "Aditya Sengupta" }
 ]
 requires-python = ">=3.13"
 dependencies = [
