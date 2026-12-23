@@ -212,8 +212,8 @@ called, the question counts, even if the LLM then fails.
 | 90 a day (UTC) | whole site | `DAILY_LIMIT`, 429 |
 
 The IP address is the last one in `X-Forwarded-For`, which the proxy adds, or the connection's own
-address without that header. It is kept only in memory, never stored. A server restart clears all
-counts.
+address without that header. The app keeps it only in memory and never writes it to its logs or
+database. A server restart clears all counts.
 
 ## History: `GET /api/history`
 

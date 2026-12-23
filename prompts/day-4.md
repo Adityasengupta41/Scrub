@@ -35,7 +35,7 @@ services:
     plan: free
     region: virginia
     buildCommand: uv sync --frozen --no-dev
-    startCommand: uv run --no-sync uvicorn ytrag.api:app --host 0.0.0.0 --port $PORT --workers 1
+    startCommand: uv run --no-sync uvicorn ytrag.api:app --host 0.0.0.0 --port $PORT --workers 1 --no-access-log
     healthCheckPath: /api/health
     envVars:
       - key: QDRANT_MODE
@@ -73,7 +73,7 @@ When it is live, test the public URL and report each result:
 4. An uncovered question.
 5. A brand-new YouTube URL. Expect either success or a clean `TRANSCRIPT_BLOCKED` message.
 6. The same new video through pasted transcript text.
-7. The visitor's IP address: log X-Forwarded-For for one real request and confirm the last address is my real IP, not one of Render's proxies. If it isn't, fix which address the limits use before sharing the link.
+7. The visitor's IP address: add a temporary line that logs X-Forwarded-For only for requests with the header `X-Ip-Check: 1`, so no other visitor's IP is ever logged. I make one real request with `curl -4 -H "X-Ip-Check: 1" https://<public URL>/api/health`. Confirm the last address is my real IP, not one of Render's proxies. If it isn't, fix which address the limits use before sharing the link. Remove the temporary line before this step's commit.
 
 **Self-review:** check all of this step's code and tell me what you found.
 
