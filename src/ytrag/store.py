@@ -31,7 +31,7 @@ from qdrant_client.models import (
 from ytrag.clients import EMBED_DIM
 from ytrag.config import Settings
 from ytrag.deadline import call_timeout
-from ytrag.models import Chunk, Line, VideoInfo
+from ytrag.models import Captions, Chunk, Line, VideoInfo
 
 COLLECTION = "ytrag_chunks"
 INDEXES = {"video_id": PayloadSchemaType.KEYWORD}
@@ -50,6 +50,8 @@ SCROLL_PAGE = 256
 POINT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "ytrag/chunks")
 
 CaptionType = Literal["human", "automatic", "uploaded", "supadata"]
+# "asked": the request was sent, but it brought no result.
+SupadataResult = Literal["asked", "no_captions", "captions"]
 
 
 class StoreError(Exception):
@@ -121,6 +123,10 @@ def point_id(video_id: str, chunk_idx: int) -> str:
     return str(uuid.uuid5(POINT_NAMESPACE, f"{video_id}/{chunk_idx}"))
 
 
+def _supadata_point_id(video_id: str) -> str:
+    return str(uuid.uuid5(POINT_NAMESPACE, f"{video_id}/supadata"))
+
+
 def _video_filter(video_id: str) -> Filter:
     return Filter(must=[FieldCondition(key="video_id", match=MatchValue(value=video_id))])
 
@@ -140,6 +146,14 @@ class StoredVideo:
     title: str
     language: str | None
     caption_type: str | None
+
+
+@dataclass(frozen=True)
+class SupadataRecord:
+    """What came of the one request to Supadata that a video gets."""
+
+    result: SupadataResult
+    captions: Captions | None = None  # only for the result "captions"
 
 
 @dataclass(frozen=True)
@@ -242,6 +256,35 @@ def _sparse_query(indices: list[int]) -> SparseVector:
     return SparseVector(indices=indices, values=[1.0] * len(indices))
 
 
+def _line_payloads(lines: Iterable[Line]) -> list[dict[str, object]]:
+    return [
+        {"idx": line.idx, "start": line.start, "end": line.end, "text": line.text} for line in lines
+    ]
+
+
+def _supadata_payload(video_id: str, record: SupadataRecord) -> dict[str, object]:
+    # Not named video_id, so no search, count or delete of the video's chunks finds this point.
+    payload: dict[str, object] = {"supadata_video_id": video_id, "result": record.result}
+    if record.captions is not None:
+        payload["language"] = record.captions.language_code
+        payload["language_guessed"] = record.captions.language_guessed
+        payload["lines"] = _line_payloads(record.captions.lines)
+    return payload
+
+
+def _supadata_record(payload: dict) -> SupadataRecord:
+    if payload["result"] != "captions":
+        return SupadataRecord(payload["result"])
+    captions = Captions(
+        language_code=str(payload["language"]),
+        is_generated=None,
+        language_guessed=bool(payload["language_guessed"]),
+        lines=_lines(payload),
+        source="supadata",
+    )
+    return SupadataRecord("captions", captions)
+
+
 def _payload(source: Source, chunk: Chunk, index_version: int) -> dict[str, object]:
     return {
         "video_id": source.video.video_id,
@@ -253,10 +296,7 @@ def _payload(source: Source, chunk: Chunk, index_version: int) -> dict[str, obje
         "start": chunk.start,
         "end": chunk.end,
         "text": chunk.text,
-        "lines": [
-            {"idx": line.idx, "start": line.start, "end": line.end, "text": line.text}
-            for line in chunk.lines
-        ],
+        "lines": _line_payloads(chunk.lines),
         "index_version": index_version,
         "complete": False,  # add_chunks sets it to True once every chunk is stored
     }
@@ -303,6 +343,25 @@ class ChunkStore:
             language=language if isinstance(language, str) else None,
             caption_type=caption_type if isinstance(caption_type, str) else None,
         )
+
+    def supadata_record(self, video_id: str) -> SupadataRecord | None:
+        """None if Supadata was never asked for this video."""
+        records = self._client.retrieve(
+            COLLECTION,
+            ids=[_supadata_point_id(video_id)],
+            with_payload=True,
+            timeout=qdrant_timeout(),
+        )
+        return _supadata_record(records[0].payload or {}) if records else None
+
+    def save_supadata_record(self, video_id: str, record: SupadataRecord) -> None:
+        """Kept for good: `delete_video` leaves it, so that Supadata is never asked again."""
+        point = PointStruct(
+            id=_supadata_point_id(video_id),
+            vector={},
+            payload=_supadata_payload(video_id, record),
+        )
+        self._client.upsert(COLLECTION, points=[point], timeout=QDRANT_WRITE_TIMEOUT_S)
 
     def count(self, video_id: str) -> int:
         return self._client.count(COLLECTION, count_filter=_video_filter(video_id)).count

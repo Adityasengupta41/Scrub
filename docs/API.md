@@ -45,14 +45,17 @@ All replies are JSON. The examples are real replies; `…` marks where a long li
 
 Then ask for the status every second or so until it is `ready` or `failed`.
 
-The captions come from YouTube. If YouTube blocks the server, they come from Supadata instead, which is
-asked once, and only for captions that already exist. If Supadata fails too, for example because the
-month's free credits are used up, or if there is no `SUPADATA_API_KEY`, the video fails with
-`TRANSCRIPT_BLOCKED`.
+The captions come from YouTube. If YouTube blocks the server, they come from Supadata instead, and only
+if they already exist. If Supadata fails too, for example because the month's free credits are used up,
+or if there is no `SUPADATA_API_KEY`, the video fails with `TRANSCRIPT_BLOCKED`.
 
-A video that uses a pasted transcript is fetched again each time it is added. If that works, the
-fetched captions replace the pasted ones. If not, the pasted ones stay and the video goes
-back to `ready`. Questions still work while this is tried.
+Supadata is asked at most once for each video, ever, because a request can cost a credit. What it gave
+is remembered: the captions, or that there are none (`NO_CAPTIONS`). A request that failed is not sent
+again either, so that video needs a pasted transcript for as long as YouTube blocks the server.
+
+A video whose transcript was pasted or came from Supadata is fetched again each time it is added, but
+only from YouTube. If that works, YouTube's captions replace the stored ones. If not, the stored ones
+stay and the video goes back to `ready`. Questions still work while this is tried.
 
 ## Video status: `GET /api/videos/{video_id}`
 
@@ -137,7 +140,8 @@ This works only after `POST /api/videos` failed for the video with `TRANSCRIPT_B
 If saving a pasted transcript fails, it can be pasted again. After a server restart, the video must be
 added by its link again first.
 
-Each IP address can paste 3 transcripts an hour. A text without times is refused and does not count.
+Each IP address can paste 3 transcripts an hour. A text without times, or with times past 12 hours,
+is refused and does not count.
 
 ## Transcript: `GET /api/videos/{video_id}/transcript`
 

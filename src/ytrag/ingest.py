@@ -8,7 +8,7 @@ import httpx
 
 from ytrag.chunking import chunk_lines
 from ytrag.models import Captions, Line
-from ytrag.store import CaptionType, ChunkStore, Source, StoredVideo
+from ytrag.store import CaptionType, ChunkStore, Source, StoredVideo, SupadataRecord
 from ytrag.text import sparse_vector
 from ytrag.transcript import (
     CaptionFallback,
@@ -47,14 +47,19 @@ def _ignore_progress(stage: Stage) -> None:
     pass
 
 
+def _stands_in(stored: StoredVideo) -> bool:
+    return stored.caption_type in ("uploaded", "supadata")
+
+
 def is_current(
     stored: StoredVideo, language: str | None = None, *, uploading: bool = False
 ) -> bool:
     """Stored with this INDEX_VERSION and, if a language is asked for, in that language.
 
-    An uploaded transcript only stands in for YouTube's, so a fetch always tries to replace it.
+    A transcript that is not from YouTube only stands in for YouTube's, so a fetch always tries to
+    replace it.
     """
-    if stored.caption_type == "uploaded" and not uploading:
+    if _stands_in(stored) and not uploading:
         return False
     if stored.index_version != INDEX_VERSION:
         return False
@@ -63,10 +68,37 @@ def is_current(
     return stored.language is not None and base_language(stored.language) == base_language(language)
 
 
+def _ask_supadata_once(
+    video_id: str, language: str | None, store: ChunkStore, supadata: CaptionFallback
+) -> Captions:
+    """At most one request per video, ever, because each one can cost a credit.
+
+    Later calls get what the first one brought. Its captions are kept because embedding or storing
+    them can fail after the credit is spent.
+    """
+    record = store.supadata_record(video_id)
+    if record is None:
+        # Before the request, so it counts even if the server stops during it.
+        store.save_supadata_record(video_id, SupadataRecord("asked"))
+        try:
+            captions = supadata.fetch(video_id, language)
+        except NoCaptions:
+            store.save_supadata_record(video_id, SupadataRecord("no_captions"))
+            raise
+        store.save_supadata_record(video_id, SupadataRecord("captions", captions))
+        return captions
+    if record.captions is not None:
+        return record.captions
+    if record.result == "no_captions":
+        raise NoCaptions("This video has no captions.")
+    raise TranscriptBlocked("Supadata was already asked for this video, and it failed.")
+
+
 def _fetch(
     video_id: str,
     language: str | None,
     transcript_api: TranscriptLister | None,
+    store: ChunkStore,
     fallback: CaptionFallback | None,
 ) -> Captions:
     """From YouTube. The fallback costs money, so it is used only when YouTube blocks us."""
@@ -75,7 +107,7 @@ def _fetch(
     except TranscriptBlocked as exc:
         if fallback is None:
             raise
-        return fallback.fetch(video_id, exc.language)
+        return _ask_supadata_once(video_id, exc.language, store, fallback)
 
 
 def _caption_type(captions: Captions) -> CaptionType:
@@ -89,6 +121,7 @@ def _source(
     lines: Sequence[Line] | None,
     language: str | None,
     transcript_api: TranscriptLister | None,
+    store: ChunkStore,
     fallback: CaptionFallback | None,
     http: httpx.Client,
 ) -> tuple[Source, Sequence[Line], bool]:
@@ -98,7 +131,7 @@ def _source(
             raise NoCaptions("There are no caption lines to index.")
         source = Source(fetch_video_info(video_id, http), language, "uploaded")
         return source, lines, False
-    captions = _fetch(video_id, language, transcript_api, fallback)
+    captions = _fetch(video_id, language, transcript_api, store, fallback)
     info = fetch_video_info(video_id, http)
     source = Source(info, captions.language_code, _caption_type(captions))
     return source, captions.lines, captions.language_guessed
@@ -120,7 +153,8 @@ def ingest(
     """Index a video. `lines` are pasted or uploaded captions, used instead of fetching them.
 
     `language` picks the caption track; for uploaded lines it records their language.
-    `fallback` gives the captions when YouTube blocks this machine.
+    `fallback` gives the captions when YouTube blocks this machine. It is not used for a video whose
+    stored transcript was pasted or came from it.
     `forget_answers` deletes the video's cached answers, whose line numbers mean the old lines.
     """
     video_id = parse_video_id(url)
@@ -140,7 +174,11 @@ def ingest(
         )
 
     on_progress("fetching")
-    source, lines, guessed = _source(video_id, lines, language, transcript_api, fallback, http)
+    if stored is not None and _stands_in(stored):
+        fallback = None
+    source, lines, guessed = _source(
+        video_id, lines, language, transcript_api, store, fallback, http
+    )
 
     on_progress("chunking")
     chunks = chunk_lines(lines)

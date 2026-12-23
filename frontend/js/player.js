@@ -49,16 +49,20 @@ export class Player {
   async play(videoId, seconds) {
     this.#request += 1;
     const request = this.#request;
+    const tooLong = setTimeout(() => {
+      if (request === this.#request) this.#onError(NOT_LOADED);
+    }, LOAD_LIMIT_MS);
     let YT;
     try {
       YT = await loadApi();
     } catch (error) {
+      clearTimeout(tooLong);
       if (request === this.#request) this.#onError(error.message);
       return;
     }
-    if (request !== this.#request) return;
-    if (!this.#player) this.#create(YT, videoId, seconds);
+    if (request === this.#request && !this.#player) this.#create(YT, videoId, seconds);
     await this.#ready;
+    clearTimeout(tooLong);
     if (request !== this.#request) return;
     if (this.#videoId !== videoId) this.#started = false;
     if (this.#started) this.#onStart();
@@ -83,7 +87,6 @@ export class Player {
 
   #create(YT, videoId, seconds) {
     this.#videoId = videoId;
-    const tooLong = setTimeout(() => this.#onError(NOT_LOADED), LOAD_LIMIT_MS);
     this.#ready = new Promise((resolve) => {
       this.#player = new YT.Player(this.#mount, {
         host: HOST,
@@ -98,10 +101,7 @@ export class Player {
           origin: window.location.origin,
         },
         events: {
-          onReady: () => {
-            clearTimeout(tooLong);
-            resolve();
-          },
+          onReady: () => resolve(),
           onStateChange: ({ data }) => this.#follow(data === YT.PlayerState.PLAYING),
           onError: () => this.#onError(NOT_ALLOWED),
         },

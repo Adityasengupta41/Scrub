@@ -636,6 +636,22 @@ def test_unreadable_upload_raises(text: str) -> None:
         parse_uploaded(text)
 
 
+def test_a_long_run_of_digits_or_brackets_is_read_at_once() -> None:
+    """A pattern with an open-ended repeat would need hours here, and freeze the server."""
+    with pytest.raises(UnreadableUpload):
+        parse_uploaded("-->\n" + "1" * 2_000_000)
+    with pytest.raises(UnreadableUpload):
+        parse_uploaded("1" * 400 + ":00:00\nhi")
+    [line] = parse_uploaded("00:01.000 --> 00:02.000\n" + "<" * 2_000_000)
+    assert line.start == 1.0
+
+
+def test_times_past_twelve_hours_are_refused() -> None:
+    assert len(parse_uploaded("0:00\na\n12:00:00\nb")) == 2
+    with pytest.raises(UnreadableUpload, match="12 hours"):
+        parse_uploaded("0:00\na\n12:00:01\nb")
+
+
 # --- cli helper ------------------------------------------------------------------------------
 
 

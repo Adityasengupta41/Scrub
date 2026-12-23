@@ -1,6 +1,6 @@
 [project]
 name = "ytrag"
-version = "0.1.0"
+version = "1.0.0"
 description = "Ask questions about a YouTube tutorial and jump to the moment that answers them."
 readme = "README.md"
 authors = [

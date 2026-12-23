@@ -36,11 +36,15 @@ YOUTUBE_TIMEOUT_S = 5.0
 
 # The "Show transcript" panel gives only start times; the last line needs some end.
 LAST_LINE_SECONDS = 5.0
+# About the longest video YouTube takes. Without a limit, a small text with made-up times becomes
+# more chunks than fit in the server's memory.
+MAX_PASTED_HOURS = 12
 
 # Bracketed sound tags such as [Music], [संगीत] or [ __ ], but not code such as arr[i] or [0].
 SOUND_TAG = re.compile(r"(?<!\w)\[[^\[\]\d]{0,40}\]|♪")
-INLINE_TAG = re.compile(r"<[^>]+>")
-STAMP = r"(?:\d+:)?\d{1,2}:\d{2}"
+# Both must give up early on a long run of digits or "<". Otherwise a pasted text could take hours.
+INLINE_TAG = re.compile(r"<[^<>]+>")
+STAMP = r"(?:\d{1,3}:)?\d{1,2}:\d{2}"
 CUE_TIMES = re.compile(rf"({STAMP}[.,]\d{{1,3}})\s*-->\s*({STAMP}[.,]\d{{1,3}})")
 PANEL_TIME = re.compile(STAMP)
 UNIT = r"\d+ (?:hours?|minutes?|seconds?)"
@@ -426,5 +430,9 @@ def parse_uploaded(text: str) -> tuple[Line, ...]:
     if not lines:
         raise UnreadableUpload(
             "No timed lines found. Paste an .srt or .vtt file, or YouTube's 'Show transcript' text."
+        )
+    if lines[-1].start > MAX_PASTED_HOURS * 3600:
+        raise UnreadableUpload(
+            f"The times in this text go past {MAX_PASTED_HOURS} hours. Check it and paste it again."
         )
     return lines

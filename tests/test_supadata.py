@@ -8,11 +8,16 @@ import pytest
 from fakes import World
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
+from qdrant_client.http.exceptions import ResponseHandlingException
 from youtube_transcript_api import IpBlocked, PoTokenRequired, TranscriptsDisabled, VideoUnavailable
 
 from ytrag.api import create_app
+from ytrag.clients import ProviderError
 from ytrag.config import Settings
+from ytrag.ingest import ingest
+from ytrag.models import Line
 from ytrag.service import open_services
+from ytrag.store import COLLECTION, _supadata_point_id
 from ytrag.supadata import JOB_CHECKS, Supadata
 from ytrag.transcript import NoCaptions, TrackList, TranscriptBlocked
 from ytrag.transcript import VideoUnavailable as OurVideoUnavailable
@@ -29,6 +34,11 @@ CUES = [
     {"lang": "hi", "text": " बाइनरी सर्च &amp; एरे", "offset": 3919, "duration": 4161},
 ]
 TRANSCRIPT = {"lang": "hi", "availableLangs": ["hi"], "content": CUES, "source": "native"}
+
+TWENTY_LINES = {
+    "lang": "en",
+    "content": [{"text": f"line {i}", "offset": i * 4000, "duration": 4000} for i in range(20)],
+}
 
 
 class FakeSupadata:
@@ -135,6 +145,25 @@ def test_failures(make: Make, reply: httpx.Response | Exception, error: type[Exc
     assert len(fake.requests) == 1  # a second try could cost another credit
 
 
+def test_requests_for_two_videos_are_a_second_apart() -> None:
+    now = [100.0]
+    sent: list[float] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        sent.append(now[0])
+        now[0] += 0.4
+        return ok()
+
+    def wait(seconds: float) -> None:
+        now[0] += seconds
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+        supadata = Supadata(KEY, http, wait=wait, clock=lambda: now[0])
+        supadata.fetch(VIDEO)
+        supadata.fetch(OTHER)
+    assert sent[1] - sent[0] >= 1
+
+
 def test_a_job_is_followed_to_its_end(make: Make) -> None:
     job = httpx.Response(202, json={"jobId": "job-1"})
     fake = FakeSupadata(job, ok({"status": "active"}), ok({"status": "completed", **TRANSCRIPT}))
@@ -200,8 +229,7 @@ def ask(api: TestClient) -> dict:
 
 
 def test_a_blocked_video_becomes_ready_without_pasting(start: Start, world: World) -> None:
-    cues = [{"text": f"line {i}", "offset": i * 4000, "duration": 4000} for i in range(20)]
-    fake = FakeSupadata(ok({"lang": "en", "content": cues}))
+    fake = FakeSupadata(ok(TWENTY_LINES))
     api = start(fake)
 
     video = add(api)
@@ -215,8 +243,109 @@ def test_a_blocked_video_becomes_ready_without_pasting(start: Start, world: Worl
     assert answer["evidence"][0] == {"idx": 3, "start": 12.0, "end": 16.0, "text": "line 3"}
     assert (again["cache"], again["transcript_source"]) == ("exact", "supadata")
 
+
+def test_a_supadata_video_added_again_tries_only_youtube(start: Start, world: World) -> None:
+    fake = FakeSupadata(ok(TWENTY_LINES))
+    api = start(fake)
     add(api)
-    assert (len(fake.requests), world.transcripts.calls) == (1, 1)  # it is not fetched again
+    embedded = world.embedder.calls
+    ask(api)
+
+    video = add(api)
+    assert (video["status"], video["transcript_source"]) == ("ready", "supadata")
+    assert (len(fake.requests), world.transcripts.calls) == (1, 2)
+    assert world.embedder.calls == embedded + 1  # the question; the captions stay as they were
+    assert ask(api)["cache"] == "exact"
+
+    world.transcripts.error = None
+    assert add(api)["transcript_source"] == "youtube"
+    assert len(fake.requests) == 1
+
+
+def test_a_supadata_video_from_before_the_record_is_not_asked_for_again(
+    start: Start, world: World
+) -> None:
+    fake = FakeSupadata(ok())
+    api = start(fake)
+    add(api)
+    world.client.delete(COLLECTION, points_selector=[_supadata_point_id(VIDEO)])
+    assert world.services.store.supadata_record(VIDEO) is None
+    assert add(api)["transcript_source"] == "supadata"
+    assert len(fake.requests) == 1
+
+
+def test_a_pasted_video_added_again_tries_only_youtube(start: Start, world: World) -> None:
+    fake = FakeSupadata(ok())
+    lines = [Line(0, 0.0, 5.0, "pasted")]
+    services = world.services
+    ingest(
+        VIDEO,
+        lines,
+        store=services.store,
+        embedder=services.embedder,
+        http=services.http,
+        forget_answers=services.cache.delete_video,
+    )
+    assert add(start(fake))["transcript_source"] == "uploaded"
+    assert (len(fake.requests), world.transcripts.calls) == (0, 1)
+
+
+def test_no_captions_is_remembered_after_a_restart(start: Start, world: World) -> None:
+    fake = FakeSupadata(httpx.Response(206, json={"error": "transcript-unavailable"}))
+    for _ in range(2):  # each `start` is a new server on the same database
+        api = start(fake)
+        assert add(api)["error"]["code"] == "NO_CAPTIONS"
+    assert (len(fake.requests), world.transcripts.calls) == (1, 2)
+    assert api.post(f"/api/videos/{VIDEO}/transcript", json={"text": PANEL}).status_code == 202
+    assert add(api)["transcript_source"] == "uploaded"
+    assert len(fake.requests) == 1
+
+
+def test_paid_captions_survive_a_failure_after_them(start: Start, world: World) -> None:
+    fake = FakeSupadata(ok())
+    api = start(fake)
+    world.embedder.error = ProviderError("Cloudflare is down")
+    assert add(api)["error"]["code"] == "BUSY"
+
+    world.embedder.error = None
+    video = add(api)
+    assert (video["status"], video["transcript_source"]) == ("ready", "supadata")
+    stored = world.services.store.stored_video(VIDEO)
+    assert stored is not None and stored.language == "hi"
+    lines = api.get(f"/api/videos/{VIDEO}/transcript").json()["lines"]
+    assert [line["text"] for line in lines] == ["आज का सवाल", "बाइनरी सर्च & एरे"]
+    assert len(fake.requests) == 1
+
+
+def test_a_deleted_video_uses_the_captions_it_already_paid_for(start: Start, world: World) -> None:
+    fake = FakeSupadata(ok())
+    api = start(fake)
+    add(api)
+    world.services.store.delete_video(VIDEO)
+    assert world.services.store.count(VIDEO) == 0
+    assert add(api)["transcript_source"] == "supadata"
+    assert len(fake.requests) == 1
+
+
+def test_without_a_place_to_remember_it_supadata_is_not_asked(
+    start: Start, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeSupadata(ok())
+    api = start(fake)
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise ResponseHandlingException(ConnectionError("down"))
+
+    monkeypatch.setattr(world.client, "upsert", refuse)
+    assert add(api)["error"]["code"] == "BUSY"
+    assert fake.requests == []
+
+
+def test_each_video_has_its_own_request(start: Start) -> None:
+    fake = FakeSupadata(ok())
+    api = start(fake)
+    assert [add(api, video)["status"] for video in (VIDEO, OTHER)] == ["ready", "ready"]
+    assert len(fake.requests) == 2
 
 
 @pytest.mark.parametrize(
@@ -273,7 +402,8 @@ def test_when_supadata_fails_the_transcript_can_be_pasted(
         "We couldn't fetch this video's captions automatically right now. "
         "Paste its transcript below to use it."
     )
-    assert len(fake.requests) == 1
+    assert add(api)["error"]["code"] == "TRANSCRIPT_BLOCKED"
+    assert len(fake.requests) == 1  # a failed request was the only one, too
     assert api.post(f"/api/videos/{VIDEO}/transcript", json={"text": PANEL}).status_code == 202
     assert api.get(f"/api/videos/{VIDEO}").json()["transcript_source"] == "uploaded"
 

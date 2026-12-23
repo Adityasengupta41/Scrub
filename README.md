@@ -158,10 +158,11 @@ Every route, with example replies: [docs/API.md](docs/API.md).
 - **New videos:** YouTube blocks most cloud servers, so the live site gets the captions of new videos
   from [Supadata](https://supadata.ai): 100 new videos a month on Supadata's free plan; after that, new
   videos need a pasted transcript until the next month. Videos that are already added keep working.
+  Supadata is asked only once for each video, so if that fails, the video needs a pasted transcript.
 - **Dubbed videos:** when YouTube blocks the server before it lists the caption languages, Supadata
   picks one. For a dubbed video that can be a dub: the English one of a Hindi tutorial, for example.
   Questions still work in every language, but the lines shown under an answer are then the dub's.
-- **Videos without captions** are not supported.
+- **Videos without captions** work if you paste the text of an `.srt` or `.vtt` file.
 - **Waking up:** after 15 quiet minutes the free server sleeps, and the next visit takes about a minute.
 - **New answers:** about 90 a day for the whole site. Questions that were already answered still work.
 - **History** belongs to one browser. It does not follow you to another one.

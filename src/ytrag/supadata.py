@@ -21,6 +21,7 @@ TIMEOUT_S = 30.0
 # Supadata may answer with a job to ask about. The free plan allows one request a second.
 JOB_WAIT_S = 2.0
 JOB_CHECKS = 30
+REQUEST_GAP_S = 1.1  # a little over the second, since requests do not all travel equally fast
 
 
 class _Cue(BaseModel):
@@ -40,10 +41,13 @@ class Supadata:
         api_key: str,
         http: httpx.Client,
         wait: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._headers = {"x-api-key": api_key}
         self._http = http
         self._wait = wait
+        self._clock = clock
+        self._next_request_at = 0.0
         self._lock = threading.Lock()
 
     def fetch(self, video_id: str, language: str | None = None) -> Captions:
@@ -87,10 +91,13 @@ class Supadata:
         raise TranscriptBlocked("Supadata: the job took too long.")
 
     def _get(self, url: str, params: dict[str, str]) -> httpx.Response:
+        self._wait(max(0.0, self._next_request_at - self._clock()))
         try:
             return self._http.get(url, params=params, headers=self._headers, timeout=TIMEOUT_S)
         except httpx.HTTPError as exc:
             raise TranscriptBlocked(f"Supadata: {type(exc).__name__}.") from None
+        finally:
+            self._next_request_at = self._clock() + REQUEST_GAP_S
 
 
 def _body(response: httpx.Response) -> dict:

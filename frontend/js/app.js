@@ -285,7 +285,8 @@ document.addEventListener("paste", (event) => {
   if (!text) return;
   link.value = text;
   drawLink();
-  submitLink();
+  // Other text, such as copied code, must not close the open video.
+  if (videoIdFrom(text)) submitLink();
 });
 $("#play").addEventListener("click", () => play(0));
 $("#skip-video").addEventListener("click", () => question.focus());
