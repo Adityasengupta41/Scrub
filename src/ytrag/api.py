@@ -1,6 +1,5 @@
 """The HTTP API. Run: uv run uvicorn ytrag.api:app --reload"""
 
-import ipaddress
 import logging
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractContextManager, asynccontextmanager
@@ -17,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ytrag import service
 from ytrag.cache import CacheStatus
+from ytrag.client_ip import visitor_address
 from ytrag.clients import ProviderError, log_text
 from ytrag.config import load_settings
 from ytrag.deadline import QUESTION_BUDGET_S, OutOfTime, time_budget
@@ -24,6 +24,7 @@ from ytrag.errors import BUSY, UNEXPECTED, ErrorCode, ErrorReply, error_reply
 from ytrag.ingest import Stage, ingest, is_current
 from ytrag.jobs import Failure, IndexJobs, TooManyJobs
 from ytrag.limits import DailyBudgetUsed, LimitReached, Limits
+from ytrag.memory import peak_memory_mb
 from ytrag.models import Line
 from ytrag.service import (
     QDRANT_ERRORS,
@@ -149,13 +150,11 @@ def _limits(request: Request) -> Limits:
 
 
 def _client_ip(request: Request) -> str:
-    """The last X-Forwarded-For address, which the proxy adds; a visitor can fake the others."""
-    forwarded = ",".join(request.headers.getlist("X-Forwarded-For"))
-    last = forwarded.split(",")[-1].strip()
-    try:
-        return str(ipaddress.ip_address(last))
-    except ValueError:
-        return request.client.host if request.client else "unknown"
+    """The address that the hourly limits count."""
+    visitor = visitor_address(",".join(request.headers.getlist("X-Forwarded-For")))
+    if visitor is not None:
+        return visitor
+    return request.client.host if request.client else "unknown"
 
 
 ServicesDep = Annotated[Services, Depends(_services)]
@@ -204,6 +203,9 @@ def _run_index(
             jobs.finish(video_id)
         else:
             jobs.fail(video_id, Failure(reply.code, reply.message))
+        peak = peak_memory_mb()
+        if peak is not None:
+            logger.info("Peak memory after indexing %s: %d MB", video_id, peak)
 
 
 def _video_reply(services: Services, jobs: IndexJobs, video_id: str) -> VideoReply:
@@ -380,7 +382,8 @@ async def health(request: Request) -> HealthReply:
     # async, so it needs no thread and still answers when all of them are busy.
     # TEMPORARY, for the live IP check in Step 4.2: remove before that step's commit.
     if request.headers.get("X-Ip-Check") == "1":
-        logger.info("X-Forwarded-For: %s", request.headers.getlist("X-Forwarded-For"))
+        forwarded = request.headers.getlist("X-Forwarded-For")
+        logger.info("X-Forwarded-For: %s; the limits use %s", forwarded, _client_ip(request))
     return HealthReply()
 
 

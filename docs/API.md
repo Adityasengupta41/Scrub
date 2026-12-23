@@ -211,9 +211,11 @@ called, the question counts, even if the LLM then fails.
 | 30 an hour | IP address | `BUSY`, 429 |
 | 90 a day (UTC) | whole site | `DAILY_LIMIT`, 429 |
 
-The IP address is the last one in `X-Forwarded-For`, which the proxy adds, or the connection's own
-address without that header. The app keeps it only in memory and never writes it to its logs or
-database. A server restart clears all counts.
+The IP address is the last one in `X-Forwarded-For` that is not a proxy: private and internal
+addresses and Cloudflare's published ranges are skipped. If none is left, the connection's own address
+counts. Addresses that a visitor puts in the header themselves come first, so they are not used. The
+app keeps the address only in memory and never writes it to its logs or database. A server restart
+clears all counts.
 
 ## History: `GET /api/history`
 

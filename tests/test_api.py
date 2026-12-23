@@ -503,6 +503,30 @@ def test_without_the_header_the_connection_address_counts(api: TestClient, world
     assert ask(api, "What is step 30?", from_ip("203.0.113.7")).status_code == 200
 
 
+def through_render(visitor: str) -> str:
+    """The chain in the live log: the visitor, then Cloudflare, then Render's own network."""
+    return f"{visitor}, 104.23.160.10, 10.16.5.2"
+
+
+def test_visitors_behind_the_same_proxies_have_separate_limits(
+    api: TestClient, world: World
+) -> None:
+    world.index(VIDEO)
+    ask_thirty(api, [through_render(f"198.51.100.{n}, 203.0.113.7") for n in range(30)])
+    question = "What is step 30?"
+    assert_error(ask(api, question, from_ip(through_render("203.0.113.7"))), 429, "BUSY")
+    assert ask(api, question, from_ip(through_render("203.0.113.8"))).status_code == 200
+
+
+@pytest.mark.parametrize("header", ["", "104.23.160.10, 10.16.5.2"])
+def test_a_header_without_a_visitor_counts_the_connection_address(
+    api: TestClient, world: World, header: str
+) -> None:
+    world.index(VIDEO)
+    ask_thirty(api, [header] * 30)
+    assert_error(ask(api, "What is step 30?"), 429, "BUSY")
+
+
 def test_a_forwarded_header_that_is_no_address_is_ignored(api: TestClient, world: World) -> None:
     world.index(VIDEO)
     ask_thirty(api, [f"made-up-{number}" for number in range(30)])
@@ -691,6 +715,21 @@ def test_the_log_leaves_out_what_cloudflare_quotes(
     assert f"Indexing {VIDEO} failed: Cloudflare: HTTP 400\n" in caplog.text
     assert QUESTION not in caplog.text
     assert "acct-secret" not in caplog.text
+
+
+@pytest.mark.parametrize("error", [None, IpBlocked(VIDEO)])
+def test_each_indexing_job_logs_the_peak_memory_once(
+    api: TestClient,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception | None,
+) -> None:
+    monkeypatch.setattr("ytrag.api.peak_memory_mb", lambda: 123)
+    caplog.set_level(logging.INFO, "ytrag")
+    world.transcripts.error = error
+    api.post("/api/videos", json={"url": VIDEO})
+    assert caplog.text.count(f"Peak memory after indexing {VIDEO}: 123 MB\n") == 1
 
 
 @pytest.fixture
