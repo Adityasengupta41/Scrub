@@ -1,4 +1,5 @@
 import logging
+import time
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import replace
@@ -26,6 +27,7 @@ VIDEO = "aaaaaaaaaaa"
 OTHER = "bbbbbbbbbbb"
 KEY = "sd_very_secret"
 SESSION = {"X-Session-Id": "session-one-aaaaaa"}
+DAY_S = 24 * 60 * 60
 PANEL = "0:00\nhello and welcome\n0:05\nbinary search halves the array\n"
 # The shape of a real reply: milliseconds, overlapping cues, and spaces at the start of a text.
 CUES = [
@@ -402,10 +404,82 @@ def test_when_supadata_fails_the_transcript_can_be_pasted(
         "We couldn't fetch this video's captions automatically right now. "
         "Paste its transcript below to use it."
     )
-    assert add(api)["error"]["code"] == "TRANSCRIPT_BLOCKED"
-    assert len(fake.requests) == 1  # a failed request was the only one, too
+    assert len(fake.requests) == 1
     assert api.post(f"/api/videos/{VIDEO}/transcript", json={"text": PANEL}).status_code == 202
     assert api.get(f"/api/videos/{VIDEO}").json()["transcript_source"] == "uploaded"
+
+
+def make_older(world: World, seconds: float) -> None:
+    """Move the time of the last request back."""
+    record = world.services.store.supadata_record(VIDEO)
+    assert record is not None
+    older = replace(record, asked_at=record.asked_at - seconds)
+    world.services.store.save_supadata_record(VIDEO, older)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(429, json={"error": "limit-exceeded"}),
+        httpx.ReadTimeout("slow"),
+        httpx.ConnectError("no network"),
+        httpx.Response(500),
+        httpx.Response(404),
+    ],
+)
+def test_after_a_failure_supadata_is_asked_again_a_day_later(
+    start: Start, world: World, failure: httpx.Response | Exception
+) -> None:
+    fake = FakeSupadata(failure, failure, ok())
+    api = start(fake)
+    before = time.time()
+    assert add(api)["status"] == "failed"
+    record = world.services.store.supadata_record(VIDEO)
+    assert record is not None and before <= record.asked_at <= time.time()
+
+    make_older(world, DAY_S - 60)
+    assert add(api)["error"]["code"] == "TRANSCRIPT_BLOCKED"
+    assert len(fake.requests) == 1
+    make_older(world, 60)
+    add(api)
+    assert len(fake.requests) == 2
+
+    add(api)  # the second failure starts a new day
+    assert len(fake.requests) == 2
+    make_older(world, DAY_S)
+    assert add(api)["transcript_source"] == "supadata"
+    assert len(fake.requests) == 3
+
+
+def test_no_captions_is_final_even_a_day_later(start: Start, world: World) -> None:
+    fake = FakeSupadata(httpx.Response(206))
+    api = start(fake)
+    add(api)
+    make_older(world, 30 * DAY_S)
+    assert add(api)["error"]["code"] == "NO_CAPTIONS"
+    assert len(fake.requests) == 1
+
+
+def test_captions_are_final_even_a_day_later(start: Start, world: World) -> None:
+    fake = FakeSupadata(ok())
+    api = start(fake)
+    add(api)
+    world.services.store.delete_video(VIDEO)
+    make_older(world, 30 * DAY_S)
+    assert add(api)["transcript_source"] == "supadata"
+    assert len(fake.requests) == 1
+
+
+def test_a_video_pasted_after_a_failure_is_never_asked_for_again(
+    start: Start, world: World
+) -> None:
+    fake = FakeSupadata(httpx.Response(429))
+    api = start(fake)
+    add(api)
+    api.post(f"/api/videos/{VIDEO}/transcript", json={"text": PANEL})
+    make_older(world, 30 * DAY_S)
+    assert add(api)["transcript_source"] == "uploaded"
+    assert len(fake.requests) == 1
 
 
 def test_the_key_is_never_logged(start: Start, caplog: pytest.LogCaptureFixture) -> None:

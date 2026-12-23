@@ -1,5 +1,6 @@
 """Turn a YouTube URL into an indexed video: fetch, chunk, embed, store."""
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -23,6 +24,7 @@ from ytrag.transcript import (
 
 # Raise this when chunking, embedding or payload changes, so old videos are indexed again.
 INDEX_VERSION = 3
+SUPADATA_RETRY_S = 24 * 60 * 60  # after a request without a final answer
 
 Stage = Literal["fetching", "chunking", "embedding", "storing", "ready"]
 
@@ -68,30 +70,32 @@ def is_current(
     return stored.language is not None and base_language(stored.language) == base_language(language)
 
 
-def _ask_supadata_once(
+def _ask_supadata(
     video_id: str, language: str | None, store: ChunkStore, supadata: CaptionFallback
 ) -> Captions:
-    """At most one request per video, ever, because each one can cost a credit.
+    """What Supadata said about this video, asking it only if there is no final answer yet.
 
-    Later calls get what the first one brought. Its captions are kept because embedding or storing
-    them can fail after the credit is spent.
+    Captions and "no captions" are final, because each request can cost a credit. The captions are
+    kept because embedding or storing them can fail after the credit is spent.
     """
+    now = time.time()
     record = store.supadata_record(video_id)
-    if record is None:
-        # Before the request, so it counts even if the server stops during it.
-        store.save_supadata_record(video_id, SupadataRecord("asked"))
-        try:
-            captions = supadata.fetch(video_id, language)
-        except NoCaptions:
-            store.save_supadata_record(video_id, SupadataRecord("no_captions"))
-            raise
-        store.save_supadata_record(video_id, SupadataRecord("captions", captions))
-        return captions
-    if record.captions is not None:
-        return record.captions
-    if record.result == "no_captions":
-        raise NoCaptions("This video has no captions.")
-    raise TranscriptBlocked("Supadata was already asked for this video, and it failed.")
+    if record is not None:
+        if record.captions is not None:
+            return record.captions
+        if record.result == "no_captions":
+            raise NoCaptions("This video has no captions.")
+        if now - record.asked_at < SUPADATA_RETRY_S:
+            raise TranscriptBlocked("Supadata failed for this video less than 24 hours ago.")
+    # Before the request, so it counts even if the server stops during it.
+    store.save_supadata_record(video_id, SupadataRecord("asked", now))
+    try:
+        captions = supadata.fetch(video_id, language)
+    except NoCaptions:
+        store.save_supadata_record(video_id, SupadataRecord("no_captions", now))
+        raise
+    store.save_supadata_record(video_id, SupadataRecord("captions", now, captions))
+    return captions
 
 
 def _fetch(
@@ -107,7 +111,7 @@ def _fetch(
     except TranscriptBlocked as exc:
         if fallback is None:
             raise
-        return _ask_supadata_once(video_id, exc.language, store, fallback)
+        return _ask_supadata(video_id, exc.language, store, fallback)
 
 
 def _caption_type(captions: Captions) -> CaptionType:

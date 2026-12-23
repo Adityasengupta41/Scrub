@@ -50,7 +50,7 @@ SCROLL_PAGE = 256
 POINT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "ytrag/chunks")
 
 CaptionType = Literal["human", "automatic", "uploaded", "supadata"]
-# "asked": the request was sent, but it brought no result.
+# "asked": the request was sent, but it brought no final answer.
 SupadataResult = Literal["asked", "no_captions", "captions"]
 
 
@@ -150,9 +150,10 @@ class StoredVideo:
 
 @dataclass(frozen=True)
 class SupadataRecord:
-    """What came of the one request to Supadata that a video gets."""
+    """What came of the last request to Supadata for a video."""
 
     result: SupadataResult
+    asked_at: float  # seconds since 1970, just before the request
     captions: Captions | None = None  # only for the result "captions"
 
 
@@ -264,7 +265,11 @@ def _line_payloads(lines: Iterable[Line]) -> list[dict[str, object]]:
 
 def _supadata_payload(video_id: str, record: SupadataRecord) -> dict[str, object]:
     # Not named video_id, so no search, count or delete of the video's chunks finds this point.
-    payload: dict[str, object] = {"supadata_video_id": video_id, "result": record.result}
+    payload: dict[str, object] = {
+        "supadata_video_id": video_id,
+        "result": record.result,
+        "asked_at": record.asked_at,
+    }
     if record.captions is not None:
         payload["language"] = record.captions.language_code
         payload["language_guessed"] = record.captions.language_guessed
@@ -273,8 +278,9 @@ def _supadata_payload(video_id: str, record: SupadataRecord) -> dict[str, object
 
 
 def _supadata_record(payload: dict) -> SupadataRecord:
-    if payload["result"] != "captions":
-        return SupadataRecord(payload["result"])
+    result, asked_at = payload["result"], float(payload["asked_at"])
+    if result != "captions":
+        return SupadataRecord(result, asked_at)
     captions = Captions(
         language_code=str(payload["language"]),
         is_generated=None,
@@ -282,7 +288,7 @@ def _supadata_record(payload: dict) -> SupadataRecord:
         lines=_lines(payload),
         source="supadata",
     )
-    return SupadataRecord("captions", captions)
+    return SupadataRecord(result, asked_at, captions)
 
 
 def _payload(source: Source, chunk: Chunk, index_version: int) -> dict[str, object]:
@@ -355,7 +361,7 @@ class ChunkStore:
         return _supadata_record(records[0].payload or {}) if records else None
 
     def save_supadata_record(self, video_id: str, record: SupadataRecord) -> None:
-        """Kept for good: `delete_video` leaves it, so that Supadata is never asked again."""
+        """`delete_video` leaves it, so that deleting a video does not cost another credit."""
         point = PointStruct(
             id=_supadata_point_id(video_id),
             vector={},

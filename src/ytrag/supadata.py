@@ -53,7 +53,7 @@ class Supadata:
     def fetch(self, video_id: str, language: str | None = None) -> Captions:
         """The video's own captions, in `language` if Supadata has them, otherwise in any.
 
-        A failure is not tried again, because the second try could cost another credit. It is
+        A failure is not tried again here, because the second try could cost another credit. It is
         raised as TranscriptBlocked: YouTube has blocked us, and pasting is what is left.
         """
         with self._lock:  # one video at a time, because of the limit of one request a second

@@ -158,7 +158,8 @@ Every route, with example replies: [docs/API.md](docs/API.md).
 - **New videos:** YouTube blocks most cloud servers, so the live site gets the captions of new videos
   from [Supadata](https://supadata.ai): 100 new videos a month on Supadata's free plan; after that, new
   videos need a pasted transcript until the next month. Videos that are already added keep working.
-  Supadata is asked only once for each video, so if that fails, the video needs a pasted transcript.
+  If Supadata fails for a video, it is not asked for that video again for 24 hours. Until then, the
+  video needs a pasted transcript.
 - **Dubbed videos:** when YouTube blocks the server before it lists the caption languages, Supadata
   picks one. For a dubbed video that can be a dub: the English one of a Hindi tutorial, for example.
   Questions still work in every language, but the lines shown under an answer are then the dub's.

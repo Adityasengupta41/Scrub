@@ -49,9 +49,10 @@ The captions come from YouTube. If YouTube blocks the server, they come from Sup
 if they already exist. If Supadata fails too, for example because the month's free credits are used up,
 or if there is no `SUPADATA_API_KEY`, the video fails with `TRANSCRIPT_BLOCKED`.
 
-Supadata is asked at most once for each video, ever, because a request can cost a credit. What it gave
-is remembered: the captions, or that there are none (`NO_CAPTIONS`). A request that failed is not sent
-again either, so that video needs a pasted transcript for as long as YouTube blocks the server.
+Supadata gives one final answer for each video, because a request can cost a credit: the captions, or
+that there are none (`NO_CAPTIONS`). It is remembered, and Supadata is never asked for that video again.
+If the request fails instead, because the credits are used up, for example, or it takes too long, Supadata
+can be asked again after 24 hours. Until then, adding the video tries only YouTube.
 
 A video whose transcript was pasted or came from Supadata is fetched again each time it is added, but
 only from YouTube. If that works, YouTube's captions replace the stored ones. If not, the stored ones
