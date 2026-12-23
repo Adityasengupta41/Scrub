@@ -378,12 +378,8 @@ def clear_history(session_id: SessionId, services: ServicesDep) -> None:
 
 
 @router.get("/health")
-async def health(request: Request) -> HealthReply:
+async def health() -> HealthReply:
     # async, so it needs no thread and still answers when all of them are busy.
-    # TEMPORARY, for the live IP check in Step 4.2: remove before that step's commit.
-    if request.headers.get("X-Ip-Check") == "1":
-        forwarded = request.headers.getlist("X-Forwarded-For")
-        logger.info("X-Forwarded-For: %s; the limits use %s", forwarded, _client_ip(request))
     return HealthReply()
 
 
