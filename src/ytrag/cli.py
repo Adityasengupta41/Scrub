@@ -26,6 +26,11 @@ from ytrag.store import ChunkStore, StoreError, open_client
 from ytrag.timestamps import clock
 from ytrag.transcript import TranscriptError, fetch_lines, fetch_video_info, parse_video_id
 
+RESTART_NOTE = (
+    "If the live site has answered questions on this video, restart the service on Render so it "
+    "drops the old times."
+)
+
 Status = Literal["OK", "FAIL", "SKIPPED"]
 
 
@@ -146,6 +151,12 @@ def transcript(url: str, language: str | None) -> int:
     return 0
 
 
+def print_restart_note(settings: Settings) -> None:
+    """The live site keeps line times in memory, and cannot see a change made from here."""
+    if settings.qdrant_mode == "cloud":
+        print(RESTART_NOTE)
+
+
 def add(url: str, language: str | None) -> int:
     started = time.perf_counter()
     try:
@@ -159,13 +170,17 @@ def add(url: str, language: str | None) -> int:
         print(f"Error: {exc}")
         return 1
     try:
+        store = ChunkStore(client)
+        cache = AnswerCache(client, store)
+        cache.ensure_collection()
         with httpx.Client(timeout=TIMEOUT_S) as http:
             embedder = CloudflareEmbedder(*embedder_keys, settings.embed_model, http)
             result = ingest(
                 url,
-                store=ChunkStore(client),
+                store=store,
                 embedder=embedder,
                 http=http,
+                forget_answers=cache.delete_video,
                 language=language,
                 on_progress=lambda stage: print(f"  {stage}"),
             )
@@ -182,6 +197,8 @@ def add(url: str, language: str | None) -> int:
     state = "already indexed" if result.already_indexed else "indexed"
     print(f"{result.video_id}: {result.chunk_count} chunks, {state}")
     print(f"Took {time.perf_counter() - started:.2f} s")
+    if result.replaced:
+        print_restart_note(settings)
     return 0
 
 
@@ -275,7 +292,8 @@ def forget(url: str) -> int:
     """Delete a video's chunks and cached answers, after a yes."""
     try:
         video_id = parse_video_id(url)
-        client = open_client(load_settings())
+        settings = load_settings()
+        client = open_client(settings)
     except (TranscriptError, ConfigError, StoreError) as exc:
         print(f"Error: {exc}")
         return 1
@@ -305,6 +323,7 @@ def forget(url: str) -> int:
     finally:
         client.close()
     print("Deleted.")
+    print_restart_note(settings)
     return 0
 
 

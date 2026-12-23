@@ -10,6 +10,7 @@ from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedR
 from youtube_transcript_api import IpBlocked, TranscriptsDisabled, VideoUnavailable
 
 from ytrag.api import create_app
+from ytrag.cache import COLLECTION as CACHE
 from ytrag.clients import ProviderError
 from ytrag.store import StoredVideo
 
@@ -368,6 +369,72 @@ def test_answers_say_that_the_transcript_was_uploaded_until_youtube_replaces_it(
     assert fetched["evidence"][0]["text"] == "line 3"
     lines = api.get(f"/api/videos/{VIDEO}/transcript").json()["lines"]
     assert [line["text"] for line in lines] == [f"line {i}" for i in range(20)]
+
+
+def panel(word: str, gap_s: int) -> str:
+    return "".join(f"0:{i * gap_s:02d}\n{word} {i}\n" for i in range(6))
+
+
+def test_youtube_captions_leave_no_answers_from_the_pasted_transcript(
+    api: TestClient, world: World
+) -> None:
+    block(api, world)
+    paste(api, text=panel("pasted", 5))
+    ask(api)
+    assert world.services.cache.count(VIDEO) == 1
+    world.transcripts.error = None
+    api.post("/api/videos", json={"url": VIDEO})
+    assert world.services.cache.count(VIDEO) == 0
+
+
+def test_a_second_pasted_transcript_gets_no_answers_from_the_first(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    block(api, world)
+    paste(api, text=panel("first", 5))
+    assert [ask(api).json()["cache"] for _ in range(2)] == ["miss", "exact"]
+
+    # YouTube works again, but saving its captions fails, so the first transcript is lost.
+    world.transcripts.error = None
+    with monkeypatch.context() as broken:
+        break_qdrant(broken, world, "upsert", QDRANT_FAILURES[0])
+        api.post("/api/videos", json={"url": VIDEO})
+    assert api.get(f"/api/videos/{VIDEO}").json()["status"] == "failed"
+    block(api, world)
+    assert paste(api, text=panel("second", 9)).status_code == 202
+
+    for expected in ("miss", "exact"):
+        answer = ask(api).json()
+        assert answer["cache"] == expected
+        evidence = [(line["text"], line["start"]) for line in answer["evidence"]]
+        assert evidence == [("second 3", 27.0), ("second 4", 36.0)]
+
+
+def test_if_the_old_answers_cannot_be_deleted_the_old_transcript_stays(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    block(api, world)
+    paste(api, text=panel("pasted", 5))
+    before = ask(api).json()
+    world.transcripts.error = None
+    real = world.client.delete
+
+    def fail_for_answers(collection: str, **kwargs: object) -> object:
+        if collection == CACHE:
+            raise QDRANT_FAILURES[0]
+        return real(collection, **kwargs)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as broken:
+        broken.setattr(world.client, "delete", fail_for_answers)
+        api.post("/api/videos", json={"url": VIDEO})
+    assert api.app.state.jobs.get(VIDEO).failure.code == "BUSY"  # type: ignore[attr-defined]
+    assert api.get(f"/api/videos/{VIDEO}").json()["status"] == "ready"
+    after = ask(api).json()
+    assert (after["cache"], after["transcript_source"]) == ("exact", "uploaded")
+    assert after["evidence"] == before["evidence"]
+
+    api.post("/api/videos", json={"url": VIDEO})  # and it can be tried again
+    assert ask(api).json()["transcript_source"] == "youtube"
 
 
 def test_the_uploaded_transcript_answers_while_youtube_is_tried_again(

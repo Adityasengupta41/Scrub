@@ -83,13 +83,14 @@ def run(
     embedder: FakeEmbedder | FailingEmbedder | None = None,
     **kwargs: object,
 ) -> ingest_module.IngestResult:
+    options: dict[str, object] = {"forget_answers": lambda video_id: None, **kwargs}
     return ingest(
         URL,
         store=ChunkStore(client),
         embedder=embedder or FakeEmbedder(),
         http=http,
         transcript_api=api,
-        **kwargs,  # type: ignore[arg-type]
+        **options,  # type: ignore[arg-type]
     )
 
 
@@ -292,3 +293,20 @@ def test_a_partly_stored_video_is_not_usable_and_is_indexed_again(
     assert not again.already_indexed
     assert store.stored_video(VIDEO_ID) is not None
     assert len(store.lines(VIDEO_ID)) == UPSERT_BATCH * 20
+
+
+def test_answers_are_forgotten_while_the_old_transcript_is_still_there(
+    client: QdrantClient, http: httpx.Client
+) -> None:
+    store = ChunkStore(client)
+    seen: list[tuple[str, int]] = []
+
+    def forget(video_id: str) -> None:
+        stored = store.stored_video(video_id)
+        seen.append((video_id, store.count(video_id) if stored else 0))
+
+    first = run(client, http, FakeTranscriptApi(100), forget_answers=forget)
+    again = run(client, http, FakeTranscriptApi(100), forget_answers=forget)
+    other = run(client, http, FakeTranscriptApi(10), forget_answers=forget, language="en")
+    assert [result.replaced for result in (first, again, other)] == [False, False, True]
+    assert seen == [(VIDEO_ID, 0), (VIDEO_ID, first.chunk_count)]  # nothing for `again`

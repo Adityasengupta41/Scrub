@@ -183,6 +183,7 @@ def _run_index(
             store=services.store,
             embedder=services.embedder,
             http=services.http,
+            forget_answers=services.cache.delete_video,
             transcript_api=services.transcripts,
             on_progress=lambda stage: jobs.advance(video_id, stage),
         )

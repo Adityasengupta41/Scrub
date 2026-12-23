@@ -38,6 +38,7 @@ class IngestResult:
     chunk_count: int
     already_indexed: bool
     language_guessed: bool
+    replaced: bool  # an earlier transcript of this video was replaced
 
 
 def _ignore_progress(stage: Stage) -> None:
@@ -86,6 +87,7 @@ def ingest(
     store: ChunkStore,
     embedder: Embedder,
     http: httpx.Client,
+    forget_answers: Callable[[str], None],
     language: str | None = None,
     transcript_api: TranscriptLister | None = None,
     on_progress: Callable[[Stage], None] = _ignore_progress,
@@ -93,6 +95,7 @@ def ingest(
     """Index a video. `lines` are pasted or uploaded captions, used instead of fetching them.
 
     `language` picks the caption track; for uploaded lines it records their language.
+    `forget_answers` deletes the video's cached answers, whose line numbers mean the old lines.
     """
     video_id = parse_video_id(url)
     store.ensure_collection()
@@ -107,6 +110,7 @@ def ingest(
             store.count(video_id),
             already_indexed=True,
             language_guessed=False,  # warned about when it was indexed
+            replaced=False,
         )
 
     on_progress("fetching")
@@ -120,6 +124,8 @@ def ingest(
     sparse = [sparse_vector(chunk.text) for chunk in chunks]
 
     on_progress("storing")
+    # Before the old transcript goes: if this fails, that transcript is still there and whole.
+    forget_answers(video_id)
     stored_ok = False
     try:
         # Chunks from an older index_version may outnumber the new ones; clear them all first.
@@ -139,4 +145,5 @@ def ingest(
         len(chunks),
         already_indexed=False,
         language_guessed=guessed,
+        replaced=stored is not None,
     )

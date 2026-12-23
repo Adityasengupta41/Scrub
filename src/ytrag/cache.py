@@ -112,7 +112,9 @@ class AnswerCache:
 
     def delete_video(self, video_id: str) -> None:
         self._client.delete(
-            COLLECTION, points_selector=FilterSelector(filter=_video_filter(video_id))
+            COLLECTION,
+            points_selector=FilterSelector(filter=_video_filter(video_id)),
+            timeout=QDRANT_WRITE_TIMEOUT_S,
         )
 
     def find_exact(self, key: CacheKey, question: str) -> Lookup | None:

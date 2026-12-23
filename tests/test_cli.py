@@ -4,9 +4,10 @@ import httpx
 import pytest
 from fakes import World
 
-from ytrag.cli import CheckResult, main, run_doctor
+from ytrag.cli import RESTART_NOTE, CheckResult, main, run_doctor
 from ytrag.clients import EMBED_DIM
 from ytrag.config import Settings
+from ytrag.models import Captions, Line, VideoInfo
 from ytrag.service import ask
 
 KEYS = {
@@ -152,3 +153,64 @@ def test_forget_an_unknown_video_asks_nothing(
     monkeypatch.setattr("builtins.input", unexpected)
     assert main(["forget", "ccccccccccc"]) == 1
     assert "Nothing is stored" in capsys.readouterr().out
+
+
+@pytest.fixture
+def youtube(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hindi captions for every video, without the network."""
+    captions = Captions("hi", True, False, (Line(0, 0.0, 4.0, "hello"),))
+    monkeypatch.setattr("ytrag.ingest.fetch_lines", lambda *args: captions)
+    monkeypatch.setattr("ytrag.ingest.fetch_video_info", lambda v, http: VideoInfo(v, "T", None))
+    monkeypatch.setattr("ytrag.cli.CloudflareEmbedder", lambda *args: world.embedder)
+
+
+def use_cloud_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    cloud = make_settings(
+        qdrant_mode="cloud", qdrant_url="https://qdrant.invalid", qdrant_api_key="qdrant-secret"
+    )
+    monkeypatch.setattr("ytrag.cli.load_settings", lambda: cloud)
+
+
+@pytest.mark.parametrize("cloud", [True, False])
+def test_replacing_a_video_drops_its_answers_and_says_to_restart_the_live_site(
+    world: World,
+    youtube: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    cloud: bool,
+) -> None:
+    if cloud:
+        use_cloud_mode(monkeypatch)
+    assert main(["add", VIDEO, "--lang", "hi"]) == 0
+    assert stored(world, VIDEO) == (1, 0)
+    assert stored(world, OTHER) == (1, 1)
+    assert capsys.readouterr().out.count(RESTART_NOTE + "\n") == (1 if cloud else 0)
+
+
+def test_adding_a_new_or_unchanged_video_does_not_mention_a_restart(
+    world: World,
+    youtube: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    use_cloud_mode(monkeypatch)
+    assert main(["add", "ccccccccccc"]) == 0
+    assert main(["add", VIDEO]) == 0
+    assert stored(world, VIDEO) == (1, 1)
+    assert "restart" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("cloud", "reply", "notes"), [(1, "yes", 1), (1, "no", 0), (0, "yes", 0)])
+def test_forget_says_to_restart_the_live_site(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    cloud: int,
+    reply: str,
+    notes: int,
+) -> None:
+    if cloud:
+        use_cloud_mode(monkeypatch)
+    monkeypatch.setattr("builtins.input", lambda prompt: reply)
+    main(["forget", VIDEO])
+    assert capsys.readouterr().out.count(RESTART_NOTE + "\n") == notes
