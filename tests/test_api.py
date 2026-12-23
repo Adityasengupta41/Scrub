@@ -159,7 +159,7 @@ def test_a_blocked_video_can_be_added_by_pasting(api: TestClient, world: World) 
     failed = api.get(f"/api/videos/{VIDEO}").json()
     assert failed["status"] == "failed"
     assert failed["error"]["code"] == "TRANSCRIPT_BLOCKED"
-    assert "pasting its transcript" in failed["error"]["message"]
+    assert "Paste its transcript below" in failed["error"]["message"]
 
     pasted = api.post(f"/api/videos/{VIDEO}/transcript", json={"text": PANEL})
 

@@ -417,7 +417,7 @@ def test_only_tags_raises_no_captions() -> None:
         (yta.VideoUnplayable(VID, "private", []), VideoUnavailable),
         (yta.InvalidVideoId(VID), VideoUnavailable),
         (yta.AgeRestricted(VID), VideoUnavailable),
-        (yta.PoTokenRequired(VID), TranscriptError),
+        (yta.PoTokenRequired(VID), TranscriptBlocked),
         (ConnectionError("network down"), TranscriptError),
     ],
 )

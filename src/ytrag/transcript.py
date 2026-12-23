@@ -14,6 +14,7 @@ from youtube_transcript_api import (
     CouldNotRetrieveTranscript,
     InvalidVideoId,
     NoTranscriptFound,
+    PoTokenRequired,
     RequestBlocked,
     TranscriptsDisabled,
     VideoUnplayable,
@@ -30,7 +31,8 @@ PREFERRED_LANGUAGES = ("en", "hi", "bn")
 
 OEMBED_URL = "https://www.youtube.com/oembed"
 OEMBED_TIMEOUT_S = 10.0
-YOUTUBE_TIMEOUT_S = 15.0
+# Short, because Supadata is tried next when YouTube blocks this server.
+YOUTUBE_TIMEOUT_S = 5.0
 
 # The "Show transcript" panel gives only start times; the last line needs some end.
 LAST_LINE_SECONDS = 5.0
@@ -64,7 +66,15 @@ class VideoUnavailable(TranscriptError):
 
 
 class TranscriptBlocked(TranscriptError):
-    pass
+    """YouTube refuses to give captions to this machine, and there is no other source.
+
+    `language` is the one to ask another source for. It is known if it was requested, or if
+    YouTube listed the video's languages before it refused.
+    """
+
+    def __init__(self, message: str, language: str | None = None) -> None:
+        super().__init__(message)
+        self.language = language
 
 
 class UnreadableUpload(TranscriptError):
@@ -102,6 +112,10 @@ class Choice:
 
 class TranscriptLister(Protocol):
     def list_tracks(self, video_id: str) -> TrackList: ...
+
+
+class CaptionFallback(Protocol):
+    def fetch(self, video_id: str, language: str | None = None) -> Captions: ...
 
 
 def _audio_track_id(track: object) -> str | None:
@@ -187,7 +201,7 @@ def _clean(text: str) -> str:
     return " ".join(SOUND_TAG.sub(" ", html.unescape(text)).split())
 
 
-def _build_lines(raw: Sequence[RawLine]) -> tuple[Line, ...]:
+def build_lines(raw: Sequence[RawLine]) -> tuple[Line, ...]:
     """Cap each end at the next start, drop lines that are empty after cleaning, number the rest."""
     ordered = sorted(raw, key=lambda item: item[0])
     lines: list[Line] = []
@@ -266,14 +280,17 @@ def fetch_lines(
 ) -> Captions:
     """Captions in `language` if given, otherwise in the video's spoken language."""
     source = api if api is not None else YouTubeTracks()
+    wanted = language
     try:
         tracks = source.list_tracks(video_id)
         choice = choose_transcript(tracks.transcripts, tracks.original_language, language)
         chosen = choice.transcript
+        wanted = chosen.language_code
         snippets = list(chosen.fetch())
-    except RequestBlocked as exc:  # IpBlocked is a subclass
+    except (RequestBlocked, PoTokenRequired) as exc:  # IpBlocked is a RequestBlocked
         raise TranscriptBlocked(
-            "YouTube is blocking caption requests from this machine. Paste the transcript instead."
+            "YouTube is blocking caption requests from this machine. Paste the transcript instead.",
+            wanted,
         ) from exc
     except (TranscriptsDisabled, NoTranscriptFound) as exc:
         raise NoCaptions("This video has no captions.") from exc
@@ -285,7 +302,7 @@ def fetch_lines(
         raise TranscriptError(
             f"Network error while fetching captions ({type(exc).__name__})."
         ) from exc
-    lines = _build_lines([(s.start, s.start + s.duration, s.text) for s in snippets])
+    lines = build_lines([(s.start, s.start + s.duration, s.text) for s in snippets])
     if not lines:
         raise NoCaptions("This video's captions are empty.")
     return Captions(
@@ -405,7 +422,7 @@ def _parse_panel(text: str) -> list[RawLine]:
 def parse_uploaded(text: str) -> tuple[Line, ...]:
     normalized = text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
     raw = _parse_cues(normalized) if "-->" in normalized else _parse_panel(normalized)
-    lines = _build_lines(raw)
+    lines = build_lines(raw)
     if not lines:
         raise UnreadableUpload(
             "No timed lines found. Paste an .srt or .vtt file, or YouTube's 'Show transcript' text."

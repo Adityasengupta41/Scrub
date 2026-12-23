@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     cloudflare_account_id: SecretStr | None = None
     cloudflare_api_token: SecretStr | None = None
     jina_api_key: SecretStr | None = None
+    supadata_api_key: SecretStr | None = None  # without it, a blocked video needs a pasted text
 
     qdrant_mode: Literal["local", "cloud"] = "local"
     qdrant_url: str | None = None

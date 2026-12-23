@@ -7,11 +7,13 @@ from typing import Literal, Protocol
 import httpx
 
 from ytrag.chunking import chunk_lines
-from ytrag.models import Line
-from ytrag.store import ChunkStore, Source, StoredVideo
+from ytrag.models import Captions, Line
+from ytrag.store import CaptionType, ChunkStore, Source, StoredVideo
 from ytrag.text import sparse_vector
 from ytrag.transcript import (
+    CaptionFallback,
     NoCaptions,
+    TranscriptBlocked,
     TranscriptLister,
     base_language,
     fetch_lines,
@@ -61,11 +63,33 @@ def is_current(
     return stored.language is not None and base_language(stored.language) == base_language(language)
 
 
+def _fetch(
+    video_id: str,
+    language: str | None,
+    transcript_api: TranscriptLister | None,
+    fallback: CaptionFallback | None,
+) -> Captions:
+    """From YouTube. The fallback costs money, so it is used only when YouTube blocks us."""
+    try:
+        return fetch_lines(video_id, transcript_api, language)
+    except TranscriptBlocked as exc:
+        if fallback is None:
+            raise
+        return fallback.fetch(video_id, exc.language)
+
+
+def _caption_type(captions: Captions) -> CaptionType:
+    if captions.source == "supadata":
+        return "supadata"
+    return "automatic" if captions.is_generated else "human"
+
+
 def _source(
     video_id: str,
     lines: Sequence[Line] | None,
     language: str | None,
     transcript_api: TranscriptLister | None,
+    fallback: CaptionFallback | None,
     http: httpx.Client,
 ) -> tuple[Source, Sequence[Line], bool]:
     """Captions and video details, and whether the spoken language was guessed."""
@@ -74,9 +98,9 @@ def _source(
             raise NoCaptions("There are no caption lines to index.")
         source = Source(fetch_video_info(video_id, http), language, "uploaded")
         return source, lines, False
-    captions = fetch_lines(video_id, transcript_api, language)
-    caption_type = "automatic" if captions.is_generated else "human"
-    source = Source(fetch_video_info(video_id, http), captions.language_code, caption_type)
+    captions = _fetch(video_id, language, transcript_api, fallback)
+    info = fetch_video_info(video_id, http)
+    source = Source(info, captions.language_code, _caption_type(captions))
     return source, captions.lines, captions.language_guessed
 
 
@@ -90,11 +114,13 @@ def ingest(
     forget_answers: Callable[[str], None],
     language: str | None = None,
     transcript_api: TranscriptLister | None = None,
+    fallback: CaptionFallback | None = None,
     on_progress: Callable[[Stage], None] = _ignore_progress,
 ) -> IngestResult:
     """Index a video. `lines` are pasted or uploaded captions, used instead of fetching them.
 
     `language` picks the caption track; for uploaded lines it records their language.
+    `fallback` gives the captions when YouTube blocks this machine.
     `forget_answers` deletes the video's cached answers, whose line numbers mean the old lines.
     """
     video_id = parse_video_id(url)
@@ -114,7 +140,7 @@ def ingest(
         )
 
     on_progress("fetching")
-    source, lines, guessed = _source(video_id, lines, language, transcript_api, http)
+    source, lines, guessed = _source(video_id, lines, language, transcript_api, fallback, http)
 
     on_progress("chunking")
     chunks = chunk_lines(lines)

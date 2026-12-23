@@ -28,9 +28,10 @@ from ytrag.history import HistoryStore
 from ytrag.ingest import Embedder
 from ytrag.retrieval import RerankedBy, embed_question, rerank_hits, search_with_vector
 from ytrag.store import ChunkStore, Hit, StoredVideo, open_client
+from ytrag.supadata import Supadata
 from ytrag.text import Language, detect_language
 from ytrag.timestamps import pick_start_line, resolve_moments, start_windows
-from ytrag.transcript import TranscriptLister
+from ytrag.transcript import CaptionFallback, TranscriptLister
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 QDRANT_ERRORS = (UnexpectedResponse, ResponseHandlingException, QdrantException)
 # A failed save must not lose an answer that is ready.
 SAVE_ERRORS = (*QDRANT_ERRORS, OutOfTime)
-TranscriptSource = Literal["youtube", "uploaded"]
+TranscriptSource = Literal["youtube", "uploaded", "supadata"]
 STAGES = ("embed", "search", "rerank", "llm", "total")
 
 
@@ -66,6 +67,13 @@ class Services:
     llm: JsonLLM
     http: httpx.Client
     transcripts: TranscriptLister | None = None  # None: YouTube
+    fallback: CaptionFallback | None = None  # used only when YouTube blocks this server
+
+
+def _open_supadata(settings: Settings, http: httpx.Client) -> Supadata | None:
+    if settings.supadata_api_key is None:
+        return None
+    return Supadata(settings.supadata_api_key.get_secret_value(), http)
 
 
 @contextmanager
@@ -90,6 +98,7 @@ def open_services(settings: Settings) -> Iterator[Services]:
                 jina=JinaReranker(jina_key, settings.rerank_model, http),
                 llm=GroqLLM(groq_key, settings.llm_model, http),
                 http=http,
+                fallback=_open_supadata(settings, http),
             )
     finally:
         client.close()
@@ -121,7 +130,11 @@ def _timed(timings_ms: dict[str, int], stage: str) -> Iterator[None]:
 
 
 def transcript_source(video: StoredVideo) -> TranscriptSource:
-    return "uploaded" if video.caption_type == "uploaded" else "youtube"
+    match video.caption_type:
+        case "uploaded" | "supadata" as source:
+            return source
+        case _:
+            return "youtube"
 
 
 def _cache_key(video_id: str, video: StoredVideo, language: Language) -> CacheKey:

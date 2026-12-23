@@ -26,3 +26,5 @@ services:
         sync: false
       - key: JINA_API_KEY
         sync: false
+      - key: SUPADATA_API_KEY
+        sync: false

@@ -55,8 +55,8 @@ VIDEO_UNAVAILABLE = ErrorReply(
 TRANSCRIPT_BLOCKED = ErrorReply(
     503,
     "TRANSCRIPT_BLOCKED",
-    "YouTube is not letting this site read the video's captions right now. You can still use the "
-    "video by pasting its transcript.",
+    "We couldn't fetch this video's captions automatically right now. "
+    "Paste its transcript below to use it.",
 )
 NOT_INDEXED = ErrorReply(
     404, "NOT_INDEXED", "This video has not been added yet. Paste its link first."

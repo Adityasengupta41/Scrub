@@ -65,7 +65,7 @@ FRONTEND_POLICY = "; ".join(
 MAX_TRANSCRIPT_CHARS = 2_000_000  # a 10-hour video is well under 1 million
 # MAX_TRANSCRIPT_CHARS at up to 6 bytes each in JSON, and some room.
 MAX_BODY_BYTES = 13_000_000
-# A pasted transcript is taken only after fetching from YouTube failed with one of these.
+# A pasted transcript is taken only after fetching the captions failed with one of these.
 UPLOAD_AFTER = ("TRANSCRIPT_BLOCKED", "NO_CAPTIONS")
 
 
@@ -223,6 +223,7 @@ def _run_index(
             http=services.http,
             forget_answers=services.cache.delete_video,
             transcript_api=services.transcripts,
+            fallback=services.fallback,
             on_progress=lambda stage: jobs.advance(video_id, stage),
         )
         done = True
@@ -318,14 +319,14 @@ def add_transcript(
     limits: LimitsDep,
     ip: ClientIp,
 ) -> VideoReply:
-    """Only for a video whose captions YouTube did not give, and that has no transcript yet."""
+    """Only for a video whose captions could not be fetched, and that has no transcript yet."""
     parsed_id = parse_video_id(video_id)
     if services.store.stored_video(parsed_id) is not None:
         raise UploadRefused("This video already has a transcript, so nothing was changed.")
     if not jobs.may_upload(parsed_id):
         raise UploadRefused(
             "Add the video by its link first. Pasting a transcript is only for videos whose "
-            "captions could not be read from YouTube."
+            "captions could not be fetched."
         )
     lines = parse_uploaded(body.text)
     jobs.check_room()  # first, so a refused paste does not count

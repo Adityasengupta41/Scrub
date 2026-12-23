@@ -15,7 +15,7 @@ All replies are JSON. The examples are real replies; `…` marks where a long li
 |---|---|
 | `POST /api/videos` | Starts indexing a video |
 | `GET /api/videos/{video_id}` | Status, progress, title and length |
-| `POST /api/videos/{video_id}/transcript` | Indexes a pasted transcript, if YouTube gave none |
+| `POST /api/videos/{video_id}/transcript` | Indexes a pasted transcript, if the captions could not be fetched |
 | `GET /api/videos/{video_id}/transcript` | Every line with its times |
 | `POST /api/ask` | Answers a question |
 | `GET /api/history` | This visitor's past questions |
@@ -45,9 +45,14 @@ All replies are JSON. The examples are real replies; `…` marks where a long li
 
 Then ask for the status every second or so until it is `ready` or `failed`.
 
-A video that uses a pasted transcript is fetched from YouTube again each time it is added. If that
-works, YouTube's captions replace the pasted ones. If not, the pasted ones stay and the video goes
-back to `ready`. Questions still work while YouTube is being tried.
+The captions come from YouTube. If YouTube blocks the server, they come from Supadata instead, which is
+asked once, and only for captions that already exist. If Supadata fails too, for example because the
+month's free credits are used up, or if there is no `SUPADATA_API_KEY`, the video fails with
+`TRANSCRIPT_BLOCKED`.
+
+A video that uses a pasted transcript is fetched again each time it is added. If that works, the
+fetched captions replace the pasted ones. If not, the pasted ones stay and the video goes
+back to `ready`. Questions still work while this is tried.
 
 ## Video status: `GET /api/videos/{video_id}`
 
@@ -73,7 +78,8 @@ back to `ready`. Questions still work while YouTube is being tried.
 - `duration` is where the last transcript line ends, in whole seconds. The video itself can be a little
   longer.
 - `chunk_count` is how many chunks are stored for the video.
-- `transcript_source` is `youtube`, or `uploaded` when a visitor pasted the transcript.
+- `transcript_source` is `youtube`, `supadata` when YouTube blocked the server and Supadata gave the
+  video's captions, or `uploaded` when a visitor pasted the transcript.
 
 Indexing runs in the background, so its errors appear here. The reply is still `200`, with `error`
 filled in:
@@ -227,7 +233,7 @@ Header `X-Session-Id: 3f0c1b9e-5a7d-4c86-9b1e-2d6f8a4e7c10`
   the cache in 1055 ms, with `0` for every step but `total`.
 - The server spends at most about 38 seconds on a question. If the time runs out before there is an
   answer, the reply is `503` with `BUSY`.
-- `transcript_source` is `youtube`, or `uploaded` when a visitor pasted the transcript. Show a notice
+- `transcript_source` is `youtube`, `supadata` or `uploaded`, as in the video status. Show a notice only
   for `uploaded`: nobody has checked that the text belongs to the video.
 - `retrieval` tells how the transcript was searched for this answer. It is `null` when the answer came
   from the cache, because no search ran.
@@ -308,7 +314,7 @@ Every error has this shape. `message` is written for the student and can be show
 | `INVALID_URL` | 400 | Not a YouTube link or video ID |
 | `NO_CAPTIONS` | in the video status | The video has no captions |
 | `VIDEO_UNAVAILABLE` | in the video status | Private, deleted or age-restricted |
-| `TRANSCRIPT_BLOCKED` | in the video status | YouTube blocks this server. Offer pasting the transcript |
+| `TRANSCRIPT_BLOCKED` | in the video status | YouTube blocks this server, and Supadata could not give the captions either. Offer pasting the transcript |
 | `NOT_INDEXED` | 404, or 409 while it is being indexed | Add the video first, or wait |
 | `DAILY_LIMIT` | 429 | The site's 90 new answers for the day, or a provider's daily limit, are used up |
 | `BUSY` | 503, 500, or 429 for an hourly limit | Try again later. The message says when |

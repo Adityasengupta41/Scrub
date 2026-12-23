@@ -49,7 +49,7 @@ SCROLL_PAGE = 256
 # Fixed so the same video and chunk always get the same point ID, on any machine.
 POINT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "ytrag/chunks")
 
-CaptionType = Literal["human", "automatic", "uploaded"]
+CaptionType = Literal["human", "automatic", "uploaded", "supadata"]
 
 
 class StoreError(Exception):

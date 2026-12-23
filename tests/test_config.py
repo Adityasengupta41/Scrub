@@ -9,6 +9,7 @@ ENV_NAMES = [
     "CLOUDFLARE_ACCOUNT_ID",
     "CLOUDFLARE_API_TOKEN",
     "JINA_API_KEY",
+    "SUPADATA_API_KEY",
     "QDRANT_MODE",
     "QDRANT_URL",
     "QDRANT_API_KEY",
@@ -84,3 +85,8 @@ def test_model_names_have_defaults() -> None:
     assert settings.rerank_model == "jina-reranker-v3.5"
     assert settings.rerank_fallback_model == "@cf/baai/bge-reranker-base"
     assert settings.llm_model == "openai/gpt-oss-120b"
+
+
+def test_supadata_is_optional(env_file: Path) -> None:
+    env_file.write_text("SUPADATA_API_KEY=\n", encoding="utf-8")
+    assert load_settings().supadata_api_key is None

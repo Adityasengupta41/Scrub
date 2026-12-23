@@ -1,6 +1,7 @@
 """Shared dataclasses."""
 
 from dataclasses import dataclass
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -32,9 +33,10 @@ class Chunk:
 @dataclass(frozen=True)
 class Captions:
     language_code: str
-    is_generated: bool
+    is_generated: bool | None  # None: Supadata does not tell
     language_guessed: bool  # True when the spoken language could not be told for sure
     lines: tuple[Line, ...]
+    source: Literal["youtube", "supadata"] = "youtube"
 
 
 @dataclass(frozen=True)

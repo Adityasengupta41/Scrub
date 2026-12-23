@@ -20,11 +20,11 @@ const CANCELLED = Symbol("cancelled");
 const LATE = Symbol("late");
 const CAN_PASTE = ["TRANSCRIPT_BLOCKED", "NO_CAPTIONS"];
 const STAGES = {
-  fetching: "fetching transcript…",
-  chunking: "splitting into chunks…",
-  embedding: "embedding chunks…",
-  storing: "saving…",
-  ready: "saving…",
+  fetching: "Fetching captions…",
+  chunking: "Splitting into chunks…",
+  embedding: "Embedding chunks…",
+  storing: "Saving…",
+  ready: "Saving…",
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -92,7 +92,7 @@ function setBadge(kind, text = "") {
 }
 
 function showStage(stage) {
-  $("#stage").textContent = STAGES[stage] ?? "opening…";
+  $("#stage").textContent = STAGES[stage] ?? "Opening…";
   show("indexing");
 }
 

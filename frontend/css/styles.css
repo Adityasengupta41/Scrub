@@ -688,6 +688,16 @@ main {
   font-size: 12.5px;
 }
 
+.ready-link {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.ready-link:hover {
+  color: inherit;
+}
+
 .paste-problem {
   color: var(--danger);
 }
