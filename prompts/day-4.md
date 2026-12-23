@@ -56,6 +56,8 @@ services:
 
 `.python-version` must contain `3.13`, and `uv.lock` must be committed, because Render uses them to pick Python and uv.
 
+`pyproject.toml` sets `python-preference = "only-managed"`, so uv installs its own Python, outside the project folder by default. Check Render's docs on whether files outside the project folder survive from the build to the running server. If they may not, add `UV_PYTHON_INSTALL_DIR` to `envVars` pointing inside the project folder (for example `/opt/render/project/src/.uv-python`), and make sure that folder is in `.gitignore`. Tell me what you found either way.
+
 Before pushing:
 
 - Search the **whole git history** for leaked keys: check that `git log --all --oneline -- .env` prints nothing, and search `git log -p --all` for key prefixes such as `gsk_` and `jina_`. If anything turns up, stop and tell me. That key must be replaced, since deleting the file is not enough.
