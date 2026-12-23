@@ -272,4 +272,4 @@ Every error has this shape. `message` is written for the student and can be show
 | `NOT_INDEXED` | 404, or 409 while it is being indexed | Add the video first, or wait |
 | `DAILY_LIMIT` | 429 | The site's 90 new answers for the day, or a provider's daily limit, are used up |
 | `BUSY` | 503, 500, or 429 for an hourly limit | Try again later. The message says when |
-| `INVALID_REQUEST` | 422, 409, 404 or 405 | A field, header or path is wrong, a pasted text has no times, or this video does not accept a pasted transcript |
+| `INVALID_REQUEST` | 422, 413, 409, 404 or 405 | A field, header or path is wrong, the request is over 13 MB, a pasted text has no times, or this video does not accept a pasted transcript |

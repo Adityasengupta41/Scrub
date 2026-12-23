@@ -296,6 +296,16 @@ def test_a_useless_retry_keeps_the_first_answer(second: str | ProviderError) -> 
     assert len(llm.prompts) == 2
 
 
+def test_the_log_of_a_failed_retry_leaves_out_the_providers_words(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    limit = ProviderError("Groq: HTTP 429", 429, detail="organization `org_secret` is limited")
+    llm = FakeLLM(reply(summary=HINDI), limit)
+    answer_question("q", "hinglish", [hit(410)], llm=llm)
+    assert "retry failed: Groq: HTTP 429\n" in caplog.text
+    assert "org_secret" not in caplog.text
+
+
 @pytest.mark.parametrize(
     "text",
     [

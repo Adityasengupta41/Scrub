@@ -2,12 +2,13 @@ import json
 from collections.abc import Iterator
 from dataclasses import replace
 
+import httpx
 import pytest
 from fakes import World
 from qdrant_client.common.client_exceptions import ResourceExhaustedResponse
 
 from ytrag.cache import COLLECTION as CACHE
-from ytrag.clients import ProviderError
+from ytrag.clients import JinaReranker, ProviderError
 from ytrag.retrieval import EmptyQuestion
 from ytrag.service import STAGES, NotIndexed, ask
 
@@ -147,6 +148,24 @@ def test_a_failed_start_choice_uses_the_main_line_and_is_tried_once(
     assert first.answer.moment is not None and first.answer.moment.start == 12
     assert ask(services, VIDEO, QUESTION).answer == first.answer
     assert len(jina.calls) == 2
+
+
+def test_the_log_leaves_out_the_question_that_jina_quotes(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    cite(world, monkeypatch, [3, 4, 15])
+    results = [{"index": 0, "relevance_score": 0.5}]
+    replies = iter(
+        [
+            httpx.Response(200, json={"results": results}),  # ranks the one chunk
+            httpx.Response(422, json={"detail": f"bad query: {QUESTION}"}),
+        ]
+    )
+    with httpx.Client(transport=httpx.MockTransport(lambda request: next(replies))) as http:
+        services = replace(world.services, jina=JinaReranker("jina-key", "m", http))
+        assert ask(services, VIDEO, QUESTION).answer.covered
+    assert "The moment starts by the main line: Jina: HTTP 422\n" in caplog.text
+    assert QUESTION not in caplog.text
 
 
 def test_one_cited_line_uses_the_main_line_without_asking_jina(

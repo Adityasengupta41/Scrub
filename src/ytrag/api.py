@@ -13,15 +13,16 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ytrag import service
 from ytrag.cache import CacheStatus
-from ytrag.clients import ProviderError
+from ytrag.clients import ProviderError, log_text
 from ytrag.config import load_settings
 from ytrag.deadline import QUESTION_BUDGET_S, OutOfTime, time_budget
 from ytrag.errors import BUSY, UNEXPECTED, ErrorCode, ErrorReply, error_reply
 from ytrag.ingest import Stage, ingest, is_current
-from ytrag.jobs import Failure, IndexJobs
+from ytrag.jobs import Failure, IndexJobs, TooManyJobs
 from ytrag.limits import DailyBudgetUsed, LimitReached, Limits
 from ytrag.models import Line
 from ytrag.service import (
@@ -43,6 +44,8 @@ logger = logging.getLogger(__name__)
 
 FRONTEND = Path("frontend")
 MAX_TRANSCRIPT_CHARS = 2_000_000  # a 10-hour video is well under 1 million
+# MAX_TRANSCRIPT_CHARS at up to 6 bytes each in JSON, and some room.
+MAX_BODY_BYTES = 13_000_000
 # A pasted transcript is taken only after fetching from YouTube failed with one of these.
 UPLOAD_AFTER = ("TRANSCRIPT_BLOCKED", "NO_CAPTIONS")
 
@@ -189,7 +192,7 @@ def _run_index(
         )
         done = True
     except (TranscriptError, ProviderError) as exc:
-        logger.warning("Indexing %s failed: %s", video_id, exc)
+        logger.warning("Indexing %s failed: %s", video_id, log_text(exc))
         reply = error_reply(exc)
         if lines is None and reply.code in UPLOAD_AFTER:
             jobs.allow_upload(video_id)
@@ -244,7 +247,12 @@ def add_video(
     stored = services.store.stored_video(video_id)
     if stored is not None and is_current(stored):
         return _video_reply(services, jobs, video_id)
-    return _start_index(services, jobs, tasks, response, video_id)
+    try:
+        return _start_index(services, jobs, tasks, response, video_id)
+    except TooManyJobs:
+        if stored is None:
+            raise
+        return _video_reply(services, jobs, video_id)  # the stored transcript still works
 
 
 @router.get("/videos/{video_id}")
@@ -273,6 +281,7 @@ def add_transcript(
             "captions could not be read from YouTube."
         )
     lines = parse_uploaded(body.text)
+    jobs.check_room()  # first, so a refused paste does not count
     limits.take_upload(ip)
     return _start_index(services, jobs, tasks, response, parsed_id, lines)
 
@@ -367,7 +376,8 @@ def clear_history(session_id: SessionId, services: ServicesDep) -> None:
 
 
 @router.get("/health")
-def health() -> HealthReply:
+async def health() -> HealthReply:
+    # async, so it needs no thread and still answers when all of them are busy.
     return HealthReply()
 
 
@@ -378,7 +388,7 @@ def _json(reply: ErrorReply) -> JSONResponse:
 
 def _on_known_error(request: Request, exc: Exception) -> JSONResponse:
     if isinstance(exc, ProviderError | OutOfTime):
-        logger.warning("%s %s failed: %s", request.method, request.url.path, exc)
+        logger.warning("%s %s failed: %s", request.method, request.url.path, log_text(exc))
     return _json(error_reply(exc))
 
 
@@ -409,7 +419,30 @@ def _on_http_error(request: Request, exc: HTTPException) -> JSONResponse:
 
 
 def _open_from_env() -> AbstractContextManager[Services]:
+    logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
+    # Only this package: httpx logs full URLs, and Cloudflare's contains the account ID.
+    logging.getLogger("ytrag").setLevel(logging.INFO)
     return open_services(load_settings())
+
+
+class _BodyLimit:
+    """Stop reading a request that is too large, before it fills the server's memory."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        received = 0
+
+        async def limited() -> Message:
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > MAX_BODY_BYTES:
+                raise HTTPException(413, "The request is too large.")
+            return message
+
+        await self._app(scope, limited, send)
 
 
 def create_app(
@@ -422,6 +455,7 @@ def create_app(
             yield
 
     app = FastAPI(title="ytrag", lifespan=lifespan)
+    app.add_middleware(_BodyLimit)
     app.state.jobs = IndexJobs()
     app.state.limits = Limits()
     app.include_router(router)
@@ -432,6 +466,7 @@ def create_app(
         NotIndexed,
         StillIndexing,
         UploadRefused,
+        TooManyJobs,
         LimitReached,
         DailyBudgetUsed,
     ):

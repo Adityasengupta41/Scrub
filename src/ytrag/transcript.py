@@ -4,7 +4,7 @@ import html
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -30,6 +30,7 @@ PREFERRED_LANGUAGES = ("en", "hi", "bn")
 
 OEMBED_URL = "https://www.youtube.com/oembed"
 OEMBED_TIMEOUT_S = 10.0
+YOUTUBE_TIMEOUT_S = 15.0
 
 # The "Show transcript" panel gives only start times; the last line needs some end.
 LAST_LINE_SECONDS = 5.0
@@ -135,6 +136,14 @@ def original_audio_language(captions_json: dict) -> str | None:
     return _language_of(track_ids[index])
 
 
+class _SessionWithTimeout(requests.Session):
+    """youtube-transcript-api sets no timeout, and requests would then wait forever."""
+
+    def request(self, method: str, url: str, **kwargs: Any) -> requests.Response:
+        kwargs.setdefault("timeout", YOUTUBE_TIMEOUT_S)
+        return super().request(method, url, **kwargs)
+
+
 class _AudioAwareFetcher(TranscriptListFetcher):
     """The library's fetcher, also keeping the audio track data its TranscriptList drops."""
 
@@ -146,7 +155,7 @@ class _AudioAwareFetcher(TranscriptListFetcher):
 
 class YouTubeTracks:
     def __init__(self) -> None:
-        session = requests.Session()
+        session = _SessionWithTimeout()
         session.headers.update({"Accept-Language": "en-US"})  # as YouTubeTranscriptApi does
         self._fetcher = _AudioAwareFetcher(session, proxy_config=None)
 

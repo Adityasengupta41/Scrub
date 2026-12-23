@@ -1,5 +1,7 @@
+import logging
 from collections.abc import Iterator
 from contextlib import nullcontext
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -9,9 +11,9 @@ from qdrant_client.common.client_exceptions import QdrantException, ResourceExha
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from youtube_transcript_api import IpBlocked, TranscriptsDisabled, VideoUnavailable
 
-from ytrag.api import create_app
+from ytrag.api import _open_from_env, create_app
 from ytrag.cache import COLLECTION as CACHE
-from ytrag.clients import ProviderError
+from ytrag.clients import CloudflareEmbedder, GroqLLM, ProviderError
 from ytrag.store import StoredVideo
 
 VIDEO = "aaaaaaaaaaa"
@@ -609,11 +611,109 @@ def test_a_failed_cache_and_history_save_do_not_lose_the_answer(
     assert ask(api).json()["cache"] == "miss"
 
 
+def test_a_request_that_is_too_large_is_refused(api: TestClient) -> None:
+    headers = {"Content-Type": "application/json"}
+    response = api.post("/api/ask", content=b"x" * 13_000_001, headers=headers)
+    assert "too large" in assert_error(response, 413, "INVALID_REQUEST")
+
+
 def test_health_calls_no_service() -> None:
     # Without entering the client, startup never runs, so there are no services to call.
     app = create_app(lambda: nullcontext(None))  # type: ignore[arg-type, return-value]
     response = TestClient(app).get("/api/health")
     assert (response.status_code, response.json()) == (200, {"status": "ok"})
+
+
+def fill_the_server(api: TestClient) -> None:
+    for number in range(3):
+        api.app.state.jobs.start(f"video{number:06d}")  # type: ignore[attr-defined]
+
+
+def test_a_fourth_video_must_wait_until_another_is_done(api: TestClient, world: World) -> None:
+    fill_the_server(api)
+    refused = api.post("/api/videos", json={"url": VIDEO})
+    assert "being prepared" in assert_error(refused, 503, "BUSY")
+    api.app.state.jobs.finish("video000000")  # type: ignore[attr-defined]
+    assert api.post("/api/videos", json={"url": VIDEO}).status_code == 202
+
+
+def test_a_pasted_transcript_still_opens_while_the_server_is_full(
+    api: TestClient, world: World
+) -> None:
+    block(api, world)
+    paste(api)
+    fill_the_server(api)
+    again = api.post("/api/videos", json={"url": VIDEO})
+    assert (again.status_code, again.json()["status"]) == (200, "ready")
+
+
+def test_a_paste_refused_because_the_server_is_full_does_not_count(
+    api: TestClient, world: World
+) -> None:
+    block(api, world)
+    fill_the_server(api)
+    assert_error(paste(api), 503, "BUSY")
+    assert not api.app.state.limits._uploads._used  # type: ignore[attr-defined]
+
+
+def failing_http(status: int, body: dict[str, object]) -> httpx.Client:
+    return httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(status, json=body))
+    )
+
+
+def test_the_log_names_groqs_daily_limit_but_not_the_organisation(
+    api: TestClient, world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.index(VIDEO)
+    message = "Rate limit reached in organization `org_secret` on tokens per day (TPD): Limit 1"
+    with failing_http(429, {"error": {"message": message}}) as http:
+        llm = GroqLLM("groq-key", "m", http)
+        api.app.state.services = replace(world.services, llm=llm)  # type: ignore[attr-defined]
+        assert_error(ask(api), 429, "DAILY_LIMIT")
+    assert "POST /api/ask failed: Groq: HTTP 429 (daily limit)" in caplog.text
+    assert "org_secret" not in caplog.text
+
+
+def test_the_log_leaves_out_what_cloudflare_quotes(
+    api: TestClient, world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.index(OTHER)
+    message = f"acct-secret cannot embed: {QUESTION}"
+    with failing_http(400, {"errors": [{"message": message}]}) as http:
+        embedder = CloudflareEmbedder("acct-secret", "cf-token", "m", http)
+        api.app.state.services = replace(  # type: ignore[attr-defined]
+            world.services, embedder=embedder
+        )
+        assert_error(ask(api, video_id=OTHER), 503, "BUSY")
+        api.post("/api/videos", json={"url": VIDEO})
+    assert "POST /api/ask failed: Cloudflare: HTTP 400\n" in caplog.text
+    assert f"Indexing {VIDEO} failed: Cloudflare: HTTP 400\n" in caplog.text
+    assert QUESTION not in caplog.text
+    assert "acct-secret" not in caplog.text
+
+
+@pytest.fixture
+def ytrag_log_level() -> Iterator[None]:
+    """Put the package's log level back afterwards."""
+    ytrag = logging.getLogger("ytrag")
+    level = ytrag.level
+    yield
+    ytrag.setLevel(level)
+
+
+def test_the_server_logs_info_for_this_package_only(
+    ytrag_log_level: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with monkeypatch.context() as server:
+        server.setattr("ytrag.api.load_settings", lambda: None)
+        server.setattr("ytrag.api.open_services", nullcontext)
+        # basicConfig does nothing while the root logger has handlers, and pytest adds some.
+        server.setattr(logging.getLogger(), "handlers", [])
+        _open_from_env()
+        logging.getLogger("ytrag.clients").info("Groq tokens: 7 prompt")
+        logging.getLogger("httpx").info("a URL with the account ID")
+    assert capsys.readouterr().err == "INFO ytrag.clients: Groq tokens: 7 prompt\n"
 
 
 def test_asking_reads_the_stored_video_once(

@@ -3,11 +3,13 @@ from dataclasses import dataclass, field
 
 import httpx
 import pytest
+import requests
 import youtube_transcript_api as yta
 
 from ytrag.cli import clock
 from ytrag.models import Line, VideoInfo
 from ytrag.transcript import (
+    YOUTUBE_TIMEOUT_S,
     InvalidUrl,
     LanguageNotAvailable,
     NoCaptions,
@@ -24,6 +26,19 @@ from ytrag.transcript import (
 )
 
 VID = "beZIlDRouWw"
+
+
+def test_youtube_is_asked_with_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    timeouts: list[object] = []
+
+    def send(self: requests.Session, request: object, **kwargs: object) -> None:
+        timeouts.append(kwargs.get("timeout"))
+        raise requests.Timeout
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    with pytest.raises(TranscriptError):
+        fetch_lines(VID)
+    assert timeouts == [YOUTUBE_TIMEOUT_S]
 
 
 # --- fakes ---------------------------------------------------------------------------------

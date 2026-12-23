@@ -97,10 +97,27 @@ def test_network_failure_becomes_provider_error_without_url() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("failed", request=request)
 
+    waits: list[float] = []
+    client = CloudflareEmbedder(ACCOUNT, TOKEN, "m", make_http(handler), sleep=waits.append)
     with pytest.raises(ProviderError) as caught:
-        embedder(handler).embed(["a"])
+        client.embed(["a"])
     assert "ConnectError" in str(caught.value)
     assert ACCOUNT not in str(caught.value)
+    assert len(waits) == 3
+
+
+def test_embed_tries_again_after_a_dropped_connection() -> None:
+    failures = iter([True])
+    waits: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if next(failures, False):
+            raise httpx.ReadError("dropped", request=request)
+        return vectors_for(request)
+
+    client = CloudflareEmbedder(ACCOUNT, TOKEN, "m", make_http(handler), sleep=waits.append)
+    assert len(client.embed(["a"])) == 1
+    assert len(waits) == 1
 
 
 def test_non_json_reply_becomes_provider_error() -> None:

@@ -5,6 +5,7 @@ from typing import Literal
 
 from ytrag.clients import ProviderError
 from ytrag.deadline import OutOfTime
+from ytrag.jobs import TooManyJobs
 from ytrag.limits import DailyBudgetUsed, LimitReached
 from ytrag.service import NotIndexed, StillIndexing, UploadRefused
 from ytrag.transcript import (
@@ -73,6 +74,9 @@ DAILY_LIMIT = ErrorReply(
     "already answered still work.",
 )
 BUSY = ErrorReply(503, "BUSY", "The service is busy. Wait a minute and try again.")
+TOO_MANY_JOBS = ErrorReply(
+    503, "BUSY", "Several videos are being prepared right now. Try again in a minute."
+)
 CAPTIONS_FAILED = ErrorReply(
     503, "BUSY", "The captions could not be read from YouTube just now. Try again in a minute."
 )
@@ -112,6 +116,8 @@ def error_reply(exc: Exception) -> ErrorReply:
             return NOT_INDEXED
         case StillIndexing():
             return STILL_INDEXING
+        case TooManyJobs():
+            return TOO_MANY_JOBS
         case LimitReached():
             return _limit_reply(exc)
         case DailyBudgetUsed():

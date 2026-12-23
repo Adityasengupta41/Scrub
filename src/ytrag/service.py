@@ -20,6 +20,7 @@ from ytrag.clients import (
     JinaReranker,
     ProviderError,
     Reranker,
+    log_text,
 )
 from ytrag.config import Settings
 from ytrag.deadline import MIN_CALL_S, OutOfTime, has_time
@@ -133,7 +134,7 @@ def _with_best_start(question: str, answer: Answer, jina: Reranker) -> Answer:
     try:
         scores = jina.rerank(question, [" ".join(line.text for line in w) for w in windows])
     except (ProviderError, OutOfTime) as exc:
-        logger.warning("The moment starts by the main line: %s", exc)
+        logger.warning("The moment starts by the main line: %s", log_text(exc))
         return answer
     start_line = pick_start_line(windows, scores, main_line)
     lines = {line.idx: line for line in answer.evidence}

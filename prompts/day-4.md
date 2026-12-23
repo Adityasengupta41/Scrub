@@ -35,7 +35,7 @@ services:
     plan: free
     region: virginia
     buildCommand: uv sync --frozen --no-dev
-    startCommand: uv run --no-sync uvicorn ytrag.api:app --host 0.0.0.0 --port $PORT
+    startCommand: uv run --no-sync uvicorn ytrag.api:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /api/health
     envVars:
       - key: QDRANT_MODE

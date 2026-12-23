@@ -5,6 +5,13 @@ from dataclasses import dataclass
 
 from ytrag.ingest import Stage
 
+# Each job holds one of the server's 40 threads, which questions need too.
+MAX_RUNNING = 3
+
+
+class TooManyJobs(Exception):
+    """Enough videos are being indexed already."""
+
 
 @dataclass(frozen=True)
 class Failure:
@@ -31,6 +38,7 @@ class IndexJobs:
         with self._lock:
             if self._running(video_id):
                 return False
+            self._check_room()
             self._jobs[video_id] = Job("fetching")
             return True
 
@@ -59,6 +67,15 @@ class IndexJobs:
     def get(self, video_id: str) -> Job | None:
         with self._lock:
             return self._jobs.get(video_id)
+
+    def check_room(self) -> None:
+        """Raise TooManyJobs if no other video can be indexed now."""
+        with self._lock:
+            self._check_room()
+
+    def _check_room(self) -> None:
+        if sum(job.failure is None for job in self._jobs.values()) >= MAX_RUNNING:
+            raise TooManyJobs
 
     def _running(self, video_id: str) -> bool:
         job = self._jobs.get(video_id)

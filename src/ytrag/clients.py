@@ -34,14 +34,33 @@ DAILY = re.compile(r"\bper day\b|\bdaily\b", re.IGNORECASE)
 
 
 class ProviderError(Exception):
-    """A provider call failed or replied in an unexpected shape. Never contains a key."""
+    """A provider call failed or replied in an unexpected shape. Never contains a key.
 
-    def __init__(self, message: str, status_code: int | None = None) -> None:
-        super().__init__(message)
+    `detail` is the provider's own words. They can name an account or quote the question, so
+    they are part of str() but not of `log_text`.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        status_code: int | None = None,
+        *,
+        detail: str = "",
+        no_reply: bool = False,
+    ) -> None:
+        super().__init__(f"{message}: {detail}" if detail else message)
         self.status_code = status_code
+        self.no_reply = no_reply  # the connection failed or timed out
+        self._message = message
+
+    @property
+    def log_text(self) -> str:
+        return f"{self._message} (daily limit)" if self.daily_limit else self._message
 
     @property
     def retryable(self) -> bool:
+        if self.no_reply:
+            return True
         if self.status_code is None or self.daily_limit:
             return False
         return self.status_code == 429 or self.status_code >= 500
@@ -50,6 +69,11 @@ class ProviderError(Exception):
     def daily_limit(self) -> bool:
         """The day's free quota is used up, so waiting a minute will not help."""
         return self.status_code == 429 and DAILY.search(str(self)) is not None
+
+
+def log_text(exc: Exception) -> str:
+    """What the server log may say about a failure."""
+    return exc.log_text if isinstance(exc, ProviderError) else str(exc)
 
 
 def _error_detail(response: httpx.Response) -> str:
@@ -80,12 +104,12 @@ def _post_json(
             url, headers={"Authorization": f"Bearer {token}"}, json=body, timeout=timeout
         )
     except httpx.HTTPError as exc:
-        raise ProviderError(f"{provider}: {type(exc).__name__}") from None
+        raise ProviderError(f"{provider}: {type(exc).__name__}", no_reply=True) from None
     if response.is_error:
-        detail = _error_detail(response)
-        suffix = f": {detail}" if detail else ""
         raise ProviderError(
-            f"{provider}: HTTP {response.status_code}{suffix}", status_code=response.status_code
+            f"{provider}: HTTP {response.status_code}",
+            status_code=response.status_code,
+            detail=_error_detail(response),
         )
     try:
         reply = response.json()
@@ -235,8 +259,9 @@ def _groq_error(exc: groq.APIError) -> ProviderError:
         return ProviderError(f"Groq: {type(exc).__name__}")
     error = exc.body.get("error") if isinstance(exc.body, dict) else None
     detail = str(error.get("message", ""))[:200] if isinstance(error, dict) else ""
-    suffix = f": {detail}" if detail else ""
-    return ProviderError(f"Groq: HTTP {exc.status_code}{suffix}", status_code=exc.status_code)
+    return ProviderError(
+        f"Groq: HTTP {exc.status_code}", status_code=exc.status_code, detail=detail
+    )
 
 
 @dataclass(frozen=True)

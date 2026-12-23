@@ -8,7 +8,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ytrag.clients import ProviderError
+from ytrag.clients import ProviderError, log_text
 from ytrag.deadline import MIN_CALL_S, has_time
 from ytrag.models import Line
 from ytrag.store import Hit
@@ -259,7 +259,9 @@ def _retry_script(first: Answer, question: str, hits: Sequence[Hit], llm: JsonLL
     try:
         second = _ask_once(prompt, language, llm)
     except ProviderError as exc:
-        logger.warning("Summary is in the wrong script for %s; retry failed: %s", language, exc)
+        logger.warning(
+            "Summary is in the wrong script for %s; retry failed: %s", language, log_text(exc)
+        )
         return first
     if not second.covered:
         logger.warning("Summary is in the wrong script for %s; retry had no answer", language)
