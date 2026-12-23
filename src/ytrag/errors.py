@@ -36,10 +36,6 @@ class ErrorReply:
     message: str
 
 
-PASTE_HELP = (
-    'You can still use it: on YouTube, open the video\'s description, choose "Show transcript", '
-    "copy the text in that panel and paste it here."
-)
 INVALID_URL = ErrorReply(
     400,
     "INVALID_URL",
@@ -59,7 +55,8 @@ VIDEO_UNAVAILABLE = ErrorReply(
 TRANSCRIPT_BLOCKED = ErrorReply(
     503,
     "TRANSCRIPT_BLOCKED",
-    f"YouTube is not letting this site read the video's captions right now. {PASTE_HELP}",
+    "YouTube is not letting this site read the video's captions right now. You can still use the "
+    "video by pasting its transcript.",
 )
 NOT_INDEXED = ErrorReply(
     404, "NOT_INDEXED", "This video has not been added yet. Paste its link first."

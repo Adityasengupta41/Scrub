@@ -47,6 +47,21 @@ from ytrag.transcript import TranscriptError, parse_uploaded, parse_video_id
 logger = logging.getLogger(__name__)
 
 FRONTEND = Path("frontend")
+# Only this site, the YouTube player with its script and thumbnails, and Google Fonts.
+FRONTEND_POLICY = "; ".join(
+    [
+        "default-src 'none'",
+        "script-src 'self' https://www.youtube.com",
+        "style-src 'self' https://fonts.googleapis.com",
+        "font-src https://fonts.gstatic.com",
+        "img-src 'self' https://i.ytimg.com",
+        "connect-src 'self'",
+        "frame-src https://www.youtube-nocookie.com",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+    ]
+)
 MAX_TRANSCRIPT_CHARS = 2_000_000  # a 10-hour video is well under 1 million
 # MAX_TRANSCRIPT_CHARS at up to 6 bytes each in JSON, and some room.
 MAX_BODY_BYTES = 13_000_000
@@ -492,6 +507,15 @@ class _BodyLimit:
         await self._app(scope, limited, send)
 
 
+class _Frontend(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers["Content-Security-Policy"] = FRONTEND_POLICY
+        # The browser asks each time if a file changed, so a new version is never mixed with an old.
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app(
     open_clients: Callable[[], AbstractContextManager[Services]] = _open_from_env,
 ) -> FastAPI:
@@ -524,7 +548,7 @@ def create_app(
     app.add_exception_handler(HTTPException, _on_http_error)
     app.add_exception_handler(Exception, _on_unexpected)
     if FRONTEND.is_dir():
-        app.mount("/", StaticFiles(directory=FRONTEND, html=True))
+        app.mount("/", _Frontend(directory=FRONTEND, html=True))
     return app
 
 
