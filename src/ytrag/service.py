@@ -11,7 +11,7 @@ import httpx
 from qdrant_client.common.client_exceptions import QdrantException
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
-from ytrag.answer import PROMPT_VERSION, Answer, JsonLLM, answer_question
+from ytrag.answer import PROMPT_VERSION, Answer, JsonLLM, answer_question, hits_in_prompt
 from ytrag.cache import AnswerCache, CacheKey, Lookup
 from ytrag.clients import (
     TIMEOUT_S,
@@ -27,7 +27,7 @@ from ytrag.deadline import MIN_CALL_S, OutOfTime, has_time
 from ytrag.history import HistoryStore
 from ytrag.ingest import Embedder
 from ytrag.retrieval import RerankedBy, embed_question, rerank_hits, search_with_vector
-from ytrag.store import ChunkStore, StoredVideo, open_client
+from ytrag.store import ChunkStore, Hit, StoredVideo, open_client
 from ytrag.text import Language, detect_language
 from ytrag.timestamps import pick_start_line, resolve_moments, start_windows
 from ytrag.transcript import TranscriptLister
@@ -96,10 +96,19 @@ def open_services(settings: Settings) -> Iterator[Services]:
 
 
 @dataclass(frozen=True)
+class Retrieval:
+    """What the search for a new answer found. It holds times, so it must never reach the LLM."""
+
+    candidates: int  # chunks that the search returned
+    kept: tuple[Hit, ...]  # the chunks sent to the LLM, best first
+    reranked_by: RerankedBy
+
+
+@dataclass(frozen=True)
 class Asked:
     answer: Answer
     cache: Lookup
-    reranked_by: RerankedBy | None  # None when the answer came from the cache
+    retrieval: Retrieval | None  # None when the answer came from the cache
     timings_ms: dict[str, int]  # one entry per stage; 0 for a stage that did not run
     transcript_source: TranscriptSource
 
@@ -109,6 +118,10 @@ def _timed(timings_ms: dict[str, int], stage: str) -> Iterator[None]:
     started = time.perf_counter()
     yield
     timings_ms[stage] = round((time.perf_counter() - started) * 1000)
+
+
+def transcript_source(video: StoredVideo) -> TranscriptSource:
+    return "uploaded" if video.caption_type == "uploaded" else "youtube"
 
 
 def _cache_key(video_id: str, video: StoredVideo, language: Language) -> CacheKey:
@@ -171,9 +184,8 @@ def ask(
         if video is None:
             raise NotIndexed(video_id)
         key = _cache_key(video_id, video, language or detect_language(question))
-        answer, cached, reranked_by = _ask(services, key, question, timings_ms, before_new_answer)
-    source: TranscriptSource = "uploaded" if video.caption_type == "uploaded" else "youtube"
-    return Asked(answer, cached, reranked_by, timings_ms, source)
+        answer, cached, retrieval = _ask(services, key, question, timings_ms, before_new_answer)
+    return Asked(answer, cached, retrieval, timings_ms, transcript_source(video))
 
 
 def _ask(
@@ -182,7 +194,7 @@ def _ask(
     question: str,
     timings_ms: dict[str, int],
     before_new_answer: Callable[[], Callable[[], None]],
-) -> tuple[Answer, Lookup, RerankedBy | None]:
+) -> tuple[Answer, Lookup, Retrieval | None]:
     exact = services.cache.find_exact(key, question)
     if exact is not None and exact.answer is not None:
         return exact.answer, exact, None
@@ -215,4 +227,5 @@ def _ask(
         services.cache.save(key, question, vector, answer, found.reranked_by)
     except SAVE_ERRORS as exc:
         logger.warning("The answer could not be cached: %s", type(exc).__name__)
-    return answer, cached, found.reranked_by
+    kept = hits_in_prompt(question, key.language, found.hits)
+    return answer, cached, Retrieval(len(hits), kept, found.reranked_by)

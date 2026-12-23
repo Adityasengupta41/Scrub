@@ -5,21 +5,26 @@ from dataclasses import replace
 
 import httpx
 import pytest
-from fakes import World
+from fakes import VECTOR, World
 from fastapi.testclient import TestClient
 from qdrant_client.common.client_exceptions import QdrantException, ResourceExhaustedResponse
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from youtube_transcript_api import IpBlocked, TranscriptsDisabled, VideoUnavailable
 
+from ytrag.answer import ANSWER_SCHEMA
 from ytrag.api import _open_from_env, create_app
 from ytrag.cache import COLLECTION as CACHE
 from ytrag.clients import CloudflareEmbedder, GroqLLM, ProviderError
-from ytrag.store import StoredVideo
+from ytrag.ingest import INDEX_VERSION
+from ytrag.models import Chunk, Line, VideoInfo
+from ytrag.store import Source, StoredVideo
+from ytrag.text import sparse_vector
 
 VIDEO = "aaaaaaaaaaa"
 OTHER = "bbbbbbbbbbb"
 QUESTION = "What is binary search?"
 SESSION = {"X-Session-Id": "session-one-aaaaaa"}
+VIDEO_DETAILS = ("duration", "chunk_count", "transcript_source")
 SECOND_SESSION = {"X-Session-Id": "session-two-bbbbbb"}
 QDRANT_FAILURES = [
     ResponseHandlingException(httpx.ReadTimeout("too slow")),
@@ -86,14 +91,27 @@ def test_from_link_to_answer(api: TestClient, world: World) -> None:
         "title": None,
         "stage": "fetching",
         "error": None,
+        "duration": None,
+        "chunk_count": None,
+        "transcript_source": None,
     }
-    video = api.get(f"/api/videos/{VIDEO}").json()
-    assert (video["status"], video["title"]) == ("ready", "Binary Search")
+    assert api.get(f"/api/videos/{VIDEO}").json() == {
+        "video_id": VIDEO,
+        "status": "ready",
+        "title": "Binary Search",
+        "stage": "ready",
+        "error": None,
+        "duration": 80,
+        "chunk_count": 2,
+        "transcript_source": "youtube",
+    }
 
     response = ask(api)
 
     assert response.status_code == 200
     answer = response.json()
+    retrieval = answer.pop("retrieval")
+    assert (retrieval["candidates"], retrieval["kept"], retrieval["reranked_by"]) == (2, 2, "jina")
     assert set(answer.pop("timings_ms")) == {"embed", "search", "rerank", "llm", "total"}
     assert answer == {
         "covered": True,
@@ -123,6 +141,7 @@ def test_a_cache_hit_makes_no_llm_call(api: TestClient, world: World) -> None:
     first, second = ask(api).json(), ask(api, "  what is BINARY search ").json()
     assert (first["cache"], second["cache"], second["similarity"]) == ("miss", "exact", 1.0)
     assert second["moment"] == first["moment"]
+    assert first["retrieval"] is not None and second["retrieval"] is None
     assert len(world.llm.prompts) == 1
 
 
@@ -145,8 +164,11 @@ def test_a_blocked_video_can_be_added_by_pasting(api: TestClient, world: World) 
     pasted = api.post(f"/api/videos/{VIDEO}/transcript", json={"text": PANEL})
 
     assert pasted.status_code == 202
-    assert api.get(f"/api/videos/{VIDEO}").json()["status"] == "ready"
+    video = api.get(f"/api/videos/{VIDEO}").json()
+    assert (video["status"], video["chunk_count"]) == ("ready", 1)
+    assert video["transcript_source"] == "uploaded"
     lines = api.get(f"/api/videos/{VIDEO}/transcript").json()["lines"]
+    assert video["duration"] == int(lines[-1]["end"])
     assert [line["text"] for line in lines] == [
         "hello and welcome",
         "binary search halves the array",
@@ -171,6 +193,7 @@ def test_failed_indexing_is_reported_and_can_be_retried(
     video = api.get(f"/api/videos/{VIDEO}")
     assert video.status_code == 200
     assert (video.json()["status"], video.json()["error"]["code"]) == ("failed", code)
+    assert [video.json()[name] for name in VIDEO_DETAILS] == [None, None, None]
     assert_error(ask(api), 404, "NOT_INDEXED")
 
     world.transcripts.error = None
@@ -188,6 +211,7 @@ def test_a_video_being_indexed_is_not_started_twice_or_answered(
     world.index(VIDEO)  # some chunks are stored already
     status = api.get(f"/api/videos/{VIDEO}").json()
     assert (status["status"], status["stage"]) == ("indexing", "storing")
+    assert [status[name] for name in VIDEO_DETAILS] == [None, None, None]
     assert world.transcripts.calls == 0
     assert "still being prepared" in assert_error(ask(api), 409, "NOT_INDEXED")
     assert_error(api.get(f"/api/videos/{VIDEO}/transcript"), 409, "NOT_INDEXED")
@@ -548,14 +572,15 @@ def test_the_daily_budget_stops_before_groq_but_not_the_cache(
     assert ask(api, "What is step 3?").json()["cache"] == "exact"
 
 
-def test_history_saved_before_the_source_field_still_opens(api: TestClient, world: World) -> None:
+def test_history_saved_before_the_newer_fields_still_opens(api: TestClient, world: World) -> None:
     world.index(VIDEO)
     old = ask(api).json()
     api.delete("/api/history", headers=SESSION)
-    del old["transcript_source"]
+    del old["transcript_source"], old["retrieval"]
     world.services.history.add(SESSION["X-Session-Id"], VIDEO, QUESTION, old)
     items = api.get("/api/history", headers=SESSION).json()["items"]
     assert items[0]["answer"]["transcript_source"] == "youtube"
+    assert items[0]["answer"]["retrieval"] is None
 
 
 def test_ten_new_questions_an_hour_but_cached_ones_are_free(api: TestClient, world: World) -> None:
@@ -607,6 +632,7 @@ def test_history_is_newest_first_and_full(api: TestClient, world: World) -> None
         "What is step 1?",
     ]
     assert items[2]["answer"] == first
+    assert first["retrieval"]["kept"] == 1
     assert set(items[0]) == {"id", "video_id", "question", "created_at", "answer"}
     assert [item["question"] for item in one_video] == ["What is step 2?"]
     assert len(world.llm.prompts) == calls
@@ -769,3 +795,103 @@ def test_asking_reads_the_stored_video_once(
     monkeypatch.setattr(world.services.store, "stored_video", counted)
     assert ask(api).status_code == 200
     assert calls == [VIDEO]
+
+
+def index_steps(world: World, count: int, filler: str = "") -> None:
+    """One line of 45.5 seconds in each chunk, from 1000.7 seconds on, so times are easy to spot."""
+    chunks = []
+    for i in range(count):
+        start = 1000.7 + i * 45.5
+        chunks.append(Chunk(i, (Line(i, start, start + 45.5, f"step {i} {filler}"),)))
+    source = Source(VideoInfo(VIDEO, "Binary Search", None), "en", "automatic")
+    sparse = [sparse_vector(chunk.text) for chunk in chunks]
+    world.services.store.add_chunks(source, chunks, [VECTOR] * count, sparse, INDEX_VERSION)
+
+
+class LaterIsBetter:
+    """Scores a chunk 0.0123 for each step, so the last chunk of the video wins."""
+
+    def rerank(self, question: str, texts: list[str]) -> list[float]:
+        return [int(text.split()[1]) * 0.0123 for text in texts]
+
+
+def test_retrieval_lists_the_kept_chunks_best_first_and_never_reaches_the_llm(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index_steps(world, 25)
+    monkeypatch.setattr(world.jina, "rerank", LaterIsBetter().rerank)
+    retrieval = ask(api, "What is step 24?").json()["retrieval"]
+
+    assert (retrieval["candidates"], retrieval["kept"]) == (20, 5)
+    assert retrieval["reranked_by"] == "jina"
+    matches = retrieval["matches"]
+    steps = [round(match["score"] / 0.0123) for match in matches]
+    assert steps == sorted(steps, reverse=True) and len(steps) == 5
+    assert steps[0] == 24
+    for step, match in zip(steps, matches, strict=True):
+        start = 1000.7 + step * 45.5
+        assert (match["start"], match["end"]) == (int(start), int(start + 45.5))
+
+    [prompt] = world.llm.prompts
+    for match in matches:
+        for value in match.values():
+            assert str(value) not in prompt
+    assert set(ANSWER_SCHEMA["properties"]) == {  # type: ignore[call-overload]
+        "covered",
+        "summary",
+        "evidence_lines",
+        "main_line",
+    }
+
+
+def test_without_jina_the_matches_have_no_score(api: TestClient, world: World) -> None:
+    world.index(VIDEO)
+    world.jina.error = ProviderError("Jina: HTTP 402", 402)
+    assert ask(api).json()["retrieval"] == {
+        "candidates": 1,
+        "kept": 1,
+        "reranked_by": "none",
+        "matches": [{"start": 0, "end": 80, "score": None}],
+    }
+
+
+def test_kept_leaves_out_chunks_that_did_not_fit_in_the_prompt(
+    api: TestClient, world: World
+) -> None:
+    index_steps(world, 8, filler="word " * 600)
+    retrieval = ask(api).json()["retrieval"]
+    sent = world.llm.prompts[0].count("[L")
+    assert 1 <= sent < 5
+    assert (retrieval["candidates"], retrieval["kept"]) == (8, sent)
+    assert len(retrieval["matches"]) == sent
+
+
+def test_a_video_stored_earlier_gets_its_details_from_one_read(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index_steps(world, 4)
+    real = world.client.scroll
+    fields: list[object] = []
+
+    def counted(*args: object, **kwargs: object) -> object:
+        fields.append(kwargs["with_payload"])
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(world.client, "scroll", counted)
+    for _ in range(3):
+        video = api.get(f"/api/videos/{VIDEO}").json()
+        assert [video[name] for name in VIDEO_DETAILS] == [1182, 4, "youtube"]
+    assert fields.count(["chunk_idx", "end"]) == 1
+    assert world.transcripts.calls == world.embedder.calls == 0
+
+
+def test_the_details_change_when_youtube_replaces_a_pasted_transcript(
+    api: TestClient, world: World
+) -> None:
+    block(api, world)
+    paste(api)
+    assert api.get(f"/api/videos/{VIDEO}").json()["transcript_source"] == "uploaded"
+    world.transcripts.error = None
+    api.post("/api/videos", json={"url": VIDEO})
+    video = api.get(f"/api/videos/{VIDEO}").json()
+    assert [video[name] for name in VIDEO_DETAILS] == [80, 2, "youtube"]

@@ -218,6 +218,11 @@ def build_prompt(
     return prompt
 
 
+def hits_in_prompt(question: str, language: Language, hits: Sequence[Hit]) -> tuple[Hit, ...]:
+    """The hits that the LLM is sent, best first. A retry may send fewer of them."""
+    return tuple(hits[: len(build_prompt(question, language, hits).ranked_chunks)])
+
+
 def wrong_script(summary: str, language: Language) -> bool:
     if language == "hi":
         return not has_devanagari(summary)

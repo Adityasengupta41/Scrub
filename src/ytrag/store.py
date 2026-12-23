@@ -43,6 +43,7 @@ QDRANT_WRITE_TIMEOUT_S = 30
 # For saving an answer that is ready to be sent.
 SAVE_TIMEOUT_S = 3
 TIMED_VIDEOS = 20  # videos whose line times are kept in memory
+DETAILED_VIDEOS = 1000  # the same for VideoDetails, which are tiny
 UPSERT_BATCH = 64
 SCROLL_PAGE = 256
 # Fixed so the same video and chunk always get the same point ID, on any machine.
@@ -142,6 +143,12 @@ class StoredVideo:
 
 
 @dataclass(frozen=True)
+class VideoDetails:
+    duration: int  # whole seconds, the end of the last transcript line
+    chunk_count: int
+
+
+@dataclass(frozen=True)
 class Hit:
     """One chunk returned by a search, with the score of the last step that ranked it."""
 
@@ -198,30 +205,31 @@ class LineTimes:
         return self._starts[idx], self._ends[idx]
 
 
-class _TimesMemory:
-    """The line times of the videos used last. The least recently used one is dropped first."""
+class _VideoMemory[T]:
+    """What was read about the videos used last. The least recently used one is dropped first."""
 
-    def __init__(self) -> None:
+    def __init__(self, size: int) -> None:
+        self._size = size
         self._lock = threading.Lock()
-        self._videos: OrderedDict[str, tuple[Hashable, LineTimes]] = OrderedDict()
+        self._videos: OrderedDict[str, tuple[Hashable, T]] = OrderedDict()
         self._forgotten = 0
 
-    def get(self, video_id: str, version: Hashable) -> tuple[LineTimes | None, int]:
-        """The times if they are of this version, and a mark that `put` needs."""
+    def get(self, video_id: str, version: Hashable) -> tuple[T | None, int]:
+        """What is known if it is of this version, and a mark that `put` needs."""
         with self._lock:
-            stored_version, times = self._videos.get(video_id, (None, None))
-            if times is None or stored_version != version:
+            stored_version, known = self._videos.get(video_id, (None, None))
+            if known is None or stored_version != version:
                 return None, self._forgotten
             self._videos.move_to_end(video_id)
-            return times, self._forgotten
+            return known, self._forgotten
 
-    def put(self, video_id: str, version: Hashable, times: LineTimes, mark: int) -> None:
+    def put(self, video_id: str, version: Hashable, known: T, mark: int) -> None:
         with self._lock:
-            if mark != self._forgotten:  # a video changed while these were being read
+            if mark != self._forgotten:  # a video changed while this was being read
                 return
-            self._videos[video_id] = (version, times)
+            self._videos[video_id] = (version, known)
             self._videos.move_to_end(video_id)
-            if len(self._videos) > TIMED_VIDEOS:
+            if len(self._videos) > self._size:
                 self._videos.popitem(last=False)
 
     def forget(self, video_id: str) -> None:
@@ -257,7 +265,8 @@ def _payload(source: Source, chunk: Chunk, index_version: int) -> dict[str, obje
 class ChunkStore:
     def __init__(self, client: QdrantClient) -> None:
         self._client = client
-        self._times = _TimesMemory()
+        self._times = _VideoMemory[LineTimes](TIMED_VIDEOS)
+        self._details = _VideoMemory[VideoDetails](DETAILED_VIDEOS)
 
     def ensure_collection(self) -> None:
         if not self._client.collection_exists(COLLECTION):
@@ -321,6 +330,25 @@ class ChunkStore:
                 self._times.put(video_id, version, times, mark)
         return times
 
+    def details(self, video_id: str, version: Hashable) -> VideoDetails | None:
+        """Read from Qdrant only the first time, like `line_times`. None if nothing is stored."""
+        details, mark = self._details.get(video_id, version)
+        if details is None:
+            ends = [
+                (int(payload["chunk_idx"]), float(payload["end"]))
+                for payload in self._payloads(video_id, ["chunk_idx", "end"])
+            ]
+            if not ends:
+                return None
+            _, last_end = max(ends)
+            details = VideoDetails(int(last_end), len(ends))
+            self._details.put(video_id, version, details, mark)
+        return details
+
+    def _forget(self, video_id: str) -> None:
+        self._times.forget(video_id)
+        self._details.forget(video_id)
+
     def _payloads(self, video_id: str, fields: list[str]) -> Iterator[dict[str, Any]]:
         """These fields of every chunk of the video."""
         offset = None
@@ -346,7 +374,7 @@ class ChunkStore:
                 timeout=QDRANT_WRITE_TIMEOUT_S,
             )
         finally:
-            self._times.forget(video_id)  # a delete that timed out may still have happened
+            self._forget(video_id)  # a delete that timed out may still have happened
 
     def add_chunks(
         self,
@@ -381,7 +409,7 @@ class ChunkStore:
             points=_video_filter(source.video.video_id),
             timeout=QDRANT_WRITE_TIMEOUT_S,
         )
-        self._times.forget(source.video.video_id)
+        self._forget(source.video.video_id)
 
     def search_dense(self, video_id: str, dense: list[float], limit: int) -> list[Hit]:
         response = self._client.query_points(

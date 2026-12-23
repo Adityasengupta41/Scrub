@@ -26,16 +26,19 @@ from ytrag.jobs import Failure, IndexJobs, TooManyJobs
 from ytrag.limits import DailyBudgetUsed, LimitReached, Limits
 from ytrag.memory import peak_memory_mb
 from ytrag.models import Line
+from ytrag.retrieval import RerankedBy
 from ytrag.service import (
     QDRANT_ERRORS,
     SAVE_ERRORS,
     Asked,
     NotIndexed,
+    Retrieval,
     Services,
     StillIndexing,
     TranscriptSource,
     UploadRefused,
     open_services,
+    transcript_source,
 )
 from ytrag.store import StoredVideo
 from ytrag.text import Language
@@ -80,6 +83,10 @@ class VideoReply(BaseModel):
     title: str | None = None
     stage: Stage | None = None
     error: ErrorDetail | None = None
+    # These three are known only when the video is ready.
+    duration: int | None = None
+    chunk_count: int | None = None
+    transcript_source: TranscriptSource | None = None
 
 
 class FromObject(BaseModel):
@@ -107,6 +114,19 @@ class MomentReply(FromObject):
     label: str
 
 
+class MatchReply(BaseModel):
+    start: int
+    end: int
+    score: float | None
+
+
+class RetrievalReply(BaseModel):
+    candidates: int
+    kept: int
+    reranked_by: RerankedBy
+    matches: list[MatchReply]
+
+
 class AnswerReply(BaseModel):
     covered: bool
     summary: str
@@ -117,8 +137,9 @@ class AnswerReply(BaseModel):
     cache: CacheStatus
     similarity: float | None
     timings_ms: dict[str, int]
-    # The default is for history saved before this field existed.
+    # The defaults are for history saved before these fields existed.
     transcript_source: TranscriptSource = "youtube"
+    retrieval: RetrievalReply | None = None  # also None for an answer from the cache
 
 
 class HistoryEntry(FromObject):
@@ -214,7 +235,16 @@ def _video_reply(services: Services, jobs: IndexJobs, video_id: str) -> VideoRep
         return VideoReply(video_id=video_id, status="indexing", stage=job.stage)
     stored = services.store.stored_video(video_id)
     if stored is not None:
-        return VideoReply(video_id=video_id, status="ready", title=stored.title, stage="ready")
+        details = services.store.details(video_id, stored)
+        return VideoReply(
+            video_id=video_id,
+            status="ready",
+            title=stored.title,
+            stage="ready",
+            duration=details.duration if details else None,
+            chunk_count=details.chunk_count if details else None,
+            transcript_source=transcript_source(stored),
+        )
     if job is None or job.failure is None:
         raise NotIndexed(video_id)
     error = ErrorDetail(code=job.failure.code, message=job.failure.message)
@@ -315,6 +345,20 @@ def get_transcript(video_id: str, services: ServicesDep, jobs: JobsDep) -> Trans
     )
 
 
+def _retrieval_reply(retrieval: Retrieval) -> RetrievalReply:
+    # Without Jina the score is the hybrid one, which means nothing to a reader.
+    by_jina = retrieval.reranked_by == "jina"
+    return RetrievalReply(
+        candidates=retrieval.candidates,
+        kept=len(retrieval.kept),
+        reranked_by=retrieval.reranked_by,
+        matches=[
+            MatchReply(start=int(hit.start), end=int(hit.end), score=hit.score if by_jina else None)
+            for hit in retrieval.kept
+        ],
+    )
+
+
 def _answer_reply(asked: Asked) -> AnswerReply:
     answer = asked.answer
     return AnswerReply(
@@ -328,6 +372,7 @@ def _answer_reply(asked: Asked) -> AnswerReply:
         similarity=asked.cache.similarity,
         timings_ms=asked.timings_ms,
         transcript_source=asked.transcript_source,
+        retrieval=_retrieval_reply(asked.retrieval) if asked.retrieval else None,
     )
 
 

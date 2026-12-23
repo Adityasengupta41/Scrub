@@ -14,7 +14,7 @@ All replies are JSON. The examples are real replies; `…` marks where a long li
 | Method and path | Does |
 |---|---|
 | `POST /api/videos` | Starts indexing a video |
-| `GET /api/videos/{video_id}` | Status, title and progress |
+| `GET /api/videos/{video_id}` | Status, progress, title and length |
 | `POST /api/videos/{video_id}/transcript` | Indexes a pasted transcript, if YouTube gave none |
 | `GET /api/videos/{video_id}/transcript` | Every line with its times |
 | `POST /api/ask` | Answers a question |
@@ -36,7 +36,10 @@ All replies are JSON. The examples are real replies; `…` marks where a long li
   "status": "indexing",
   "title": null,
   "stage": "fetching",
-  "error": null
+  "error": null,
+  "duration": null,
+  "chunk_count": null,
+  "transcript_source": null
 }
 ```
 
@@ -48,22 +51,29 @@ back to `ready`. Questions still work while YouTube is being tried.
 
 ## Video status: `GET /api/videos/{video_id}`
 
-`GET /api/videos/jNQXAC9IVRw` → `200`
+`GET /api/videos/DL8LSXUsfWE` → `200`
 
 ```json
 {
-  "video_id": "jNQXAC9IVRw",
+  "video_id": "DL8LSXUsfWE",
   "status": "ready",
-  "title": "Me at the zoo",
+  "title": "DSA PATTERNS Episode 11 Sliding Window Pattern: Easy & Medium Questions",
   "stage": "ready",
-  "error": null
+  "error": null,
+  "duration": 4183,
+  "chunk_count": 120,
+  "transcript_source": "youtube"
 }
 ```
 
 - `status`: `indexing`, `ready` or `failed`.
 - `stage`: `fetching`, `chunking`, `embedding`, `storing`, `ready`. After a failure, the stage it
   stopped at.
-- `title` is `null` until the video is ready.
+- `title`, `duration`, `chunk_count` and `transcript_source` are `null` until the video is ready.
+- `duration` is where the last transcript line ends, in whole seconds. The video itself can be a little
+  longer.
+- `chunk_count` is how many chunks are stored for the video.
+- `transcript_source` is `youtube`, or `uploaded` when a visitor pasted the transcript.
 
 Indexing runs in the background, so its errors appear here. The reply is still `200`, with `error`
 filled in:
@@ -77,7 +87,10 @@ filled in:
   "error": {
     "code": "VIDEO_UNAVAILABLE",
     "message": "This video cannot be opened. It may be private, deleted or age-restricted."
-  }
+  },
+  "duration": null,
+  "chunk_count": null,
+  "transcript_source": null
 }
 ```
 
@@ -102,7 +115,10 @@ for pasting a transcript.
   "status": "indexing",
   "title": null,
   "stage": "fetching",
-  "error": null
+  "error": null,
+  "duration": null,
+  "chunk_count": null,
+  "transcript_source": null
 }
 ```
 
@@ -164,9 +180,9 @@ Header `X-Session-Id: 3f0c1b9e-5a7d-4c86-9b1e-2d6f8a4e7c10`
 ```json
 {
   "covered": true,
-  "summary": "A fixed window keeps the same size throughout the sliding process, so its length does not change as it moves across the array. A variable window can change its size while sliding, expanding or shrinking from either end as needed.",
+  "summary": "A fixed window keeps the same size throughout the sliding process, while a variable window can change its size as it moves. In a fixed window the length remains constant, whereas in a variable window the length may increase or decrease from the front or back as it slides.",
   "language": "en",
-  "moment": {"start": 346, "end": 346, "label": "5:46"},
+  "moment": {"start": 341, "end": 341, "label": "5:41"},
   "also_at": [{"start": 357, "end": 377, "label": "5:57–6:17"}],
   "evidence": [
     {
@@ -185,8 +201,20 @@ Header `X-Session-Id: 3f0c1b9e-5a7d-4c86-9b1e-2d6f8a4e7c10`
   ],
   "cache": "miss",
   "similarity": null,
-  "timings_ms": {"embed": 1800, "search": 54, "rerank": 905, "llm": 784, "total": 3574},
-  "transcript_source": "youtube"
+  "timings_ms": {"embed": 2359, "search": 697, "rerank": 892, "llm": 922, "total": 6307},
+  "transcript_source": "youtube",
+  "retrieval": {
+    "candidates": 20,
+    "kept": 5,
+    "reranked_by": "jina",
+    "matches": [
+      {"start": 351, "end": 395, "score": 0.37356184},
+      {"start": 386, "end": 429, "score": 0.1131092},
+      {"start": 282, "end": 326, "score": 0.07866294},
+      {"start": 317, "end": 360, "score": 0.06892816},
+      {"start": 2481, "end": 2524, "score": 0.03011255}
+    ]
+  }
 }
 ```
 
@@ -195,11 +223,20 @@ Header `X-Session-Id: 3f0c1b9e-5a7d-4c86-9b1e-2d6f8a4e7c10`
   language, `moment` is `null`, and `also_at` and `evidence` are empty.
 - `cache` is `exact`, `semantic` or `miss`. `similarity` is how close the nearest stored question
   is, from 0 to 1, or `null` if there was none.
-- `timings_ms` has `0` for a step that did not run. The same question asked again took 30 ms.
+- `timings_ms` has `0` for a step that did not run. The same question asked again came from
+  the cache in 1055 ms, with `0` for every step but `total`.
 - The server spends at most about 38 seconds on a question. If the time runs out before there is an
   answer, the reply is `503` with `BUSY`.
 - `transcript_source` is `youtube`, or `uploaded` when a visitor pasted the transcript. Show a notice
   for `uploaded`: nobody has checked that the text belongs to the video.
+- `retrieval` tells how the transcript was searched for this answer. It is `null` when the answer came
+  from the cache, because no search ran.
+  - `candidates` is how many chunks the search returned, and `kept` how many of them the LLM was sent:
+    at most 5, and fewer if they are too long for the prompt.
+  - `reranked_by` is `jina`, or `none` when Jina was not available and the search order was kept.
+  - `matches` lists the kept chunks, best first, with each chunk's own start and end. `score` is Jina's
+    score, or `null` when `reranked_by` is `none`. It only orders the chunks of one question. It is not
+    a probability, so do not show it as one.
 
 Limits on new answers. Answers from the cache never count. Neither does a question that fails before
 the LLM is called, for example because the search failed or the time ran out. Once the LLM has been
@@ -238,7 +275,8 @@ Header `X-Session-Id`. Optional: `video_id`, and `limit` from 1 to 100 (default 
 ```
 
 `answer` is the full reply of `/api/ask` from that time, so reopening it needs no other call.
-`created_at` is in UTC.
+`created_at` is in UTC. In answers saved before `retrieval` existed, it is `null` even when `cache` is
+`miss`.
 
 ## Clear history: `DELETE /api/history`
 

@@ -83,7 +83,7 @@ def test_asking_while_jina_is_down_answers_but_stores_nothing(world: World) -> N
     world.jina.error = ProviderError("Jina: HTTP 402", 402)
     result = ask(world.services, VIDEO, QUESTION)
     assert result.answer.covered
-    assert result.reranked_by == "none"
+    assert result.retrieval is not None and result.retrieval.reranked_by == "none"
     assert result.answer.start_line is None
     assert world.client.count(CACHE).count == 0
 

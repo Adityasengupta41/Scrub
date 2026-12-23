@@ -107,7 +107,7 @@ def result(
     else:
         line = Line(3, float(start), start + 4.0, "it halves")
         answer = Answer(True, summary, "en", Moment(start, start, "0:12"), (line,), 3, ())
-    asked = Asked(answer, CacheOff().find_similar(None, "", []), "jina", {}, "youtube")  # type: ignore[arg-type]
+    asked = Asked(answer, CacheOff().find_similar(None, "", []), None, {}, "youtube")  # type: ignore[arg-type]
     return Result(question(id, lang, covered), "en", asked, score, latency_ms)
 
 

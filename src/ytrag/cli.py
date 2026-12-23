@@ -273,7 +273,7 @@ def ask(url: str, question: str) -> int:
     except QDRANT_ERRORS as exc:
         print(f"Error: Qdrant {type(exc).__name__}: {exc}")
         return 1
-    if asked.reranked_by == "none":
+    if asked.retrieval is not None and asked.retrieval.reranked_by == "none":
         print("Warning:  Jina reranking was not used, so the evidence may be weaker.")
     print_answer(video_id, asked.answer)
     print_cache(asked.cache)

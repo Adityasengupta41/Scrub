@@ -16,7 +16,16 @@ from ytrag.config import Settings
 from ytrag.deadline import time_budget
 from ytrag.history import HistoryStore
 from ytrag.models import Chunk, Line, VideoInfo
-from ytrag.store import TIMED_VIDEOS, ChunkStore, LineTimes, Source, StoreError, open_client
+from ytrag.store import (
+    SCROLL_PAGE,
+    TIMED_VIDEOS,
+    ChunkStore,
+    LineTimes,
+    Source,
+    StoreError,
+    VideoDetails,
+    open_client,
+)
 
 # Every field the app filters or sorts by, written out so a dropped index fails the test.
 EXPECTED_INDEXES = {
@@ -153,6 +162,7 @@ KEY = CacheKey("aaaaaaaaaaa", "en", 1, 1, "en")
     [
         lambda client: ChunkStore(client).stored_video("aaaaaaaaaaa"),
         lambda client: ChunkStore(client).lines("aaaaaaaaaaa"),
+        lambda client: ChunkStore(client).details("aaaaaaaaaaa", 1),
         lambda client: ChunkStore(client).search_dense("aaaaaaaaaaa", VECTOR, 5),
         lambda client: ChunkStore(client).search_hybrid("aaaaaaaaaaa", VECTOR, [1], 5),
         lambda client: AnswerCache(client, ChunkStore(client)).find_exact(KEY, "why?"),
@@ -205,7 +215,7 @@ def test_indexing_writes_may_take_longer(
 
 
 class CountingStore(ChunkStore):
-    """Counts the reads of line times from Qdrant."""
+    """Counts the reads of a whole video from Qdrant."""
 
     def __init__(self) -> None:
         super().__init__(QdrantClient(":memory:"))
@@ -263,3 +273,36 @@ def test_times_read_while_the_video_changed_are_not_kept() -> None:
     store.line_times("aaaaaaaaaaa", 1)
     store.during_read = lambda: None
     assert store.line_times("aaaaaaaaaaa", 1).get(0) == (100.0, 104.0)
+
+
+def test_details_are_read_once_and_again_after_a_change() -> None:
+    store = CountingStore()
+    assert store.details("aaaaaaaaaaa", 1) is None
+    store.index("aaaaaaaaaaa", start=96.9)
+    store.reads.clear()
+    assert [store.details("aaaaaaaaaaa", 1) for _ in range(2)] == [VideoDetails(100, 1)] * 2
+    assert store.reads == ["aaaaaaaaaaa"]
+    store.details("aaaaaaaaaaa", 2)  # another process replaced the transcript
+    assert len(store.reads) == 2
+    store.index("aaaaaaaaaaa", start=200.0)
+    assert store.details("aaaaaaaaaaa", 2) == VideoDetails(204, 1)
+    store.delete_video("aaaaaaaaaaa")
+    assert store.details("aaaaaaaaaaa", 2) is None
+
+
+def test_details_read_while_the_video_changed_are_not_kept() -> None:
+    store = CountingStore()
+    store.index("aaaaaaaaaaa")
+    store.during_read = lambda: store.index("aaaaaaaaaaa", start=100.0)
+    store.details("aaaaaaaaaaa", 1)
+    store.during_read = lambda: None
+    assert store.details("aaaaaaaaaaa", 1) == VideoDetails(104, 1)
+
+
+def test_details_count_every_page_and_end_with_the_last_chunk() -> None:
+    store = CountingStore()
+    count = SCROLL_PAGE + 1
+    chunks = [Chunk(i, (Line(i, i * 4.0, i * 4.0 + 4.9, "hello"),)) for i in range(count)]
+    source = Source(VideoInfo("aaaaaaaaaaa", "Title", None), "en", "automatic")
+    store.add_chunks(source, chunks, [VECTOR] * count, [([1], [1.0])] * count, 1)
+    assert store.details("aaaaaaaaaaa", 1) == VideoDetails(SCROLL_PAGE * 4 + 4, count)
