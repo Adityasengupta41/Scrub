@@ -54,7 +54,7 @@ Three planned runs are enough for this project:
 |---|---|---|---|
 | 1 | After Step 3.3, before 3.4 | `@agent-code-improver REVIEW ask` | Cache, search, reranker, LLM and timestamps meet for the first time |
 | 2 | After Step 4.1, before 4.2 | `@agent-code-improver REVIEW deploy` | Problems with many users, memory or limits are harder to find once live |
-| 3 | After the frontend, before `v1.0` | `@agent-code-improver REVIEW full` | Last look at everything together |
+| 3 | After Step 4.5, before `v1.0` | `@agent-code-improver REVIEW full` | Last look at everything together |
 
 Run it at other times only if one of these is true:
 
@@ -77,13 +77,13 @@ With a 64K context, `full` may not fit. If it runs short, run `ingest`, `ask` an
 | 1 | Any video with captions is fetched, chunked and indexed |
 | 2 | Hybrid search plus reranker, with measured scores |
 | 3 | Answers with code-made timestamps, semantic cache, API with history, answer evaluation |
-| 4 | Live on the internet, with your frontend, CI and README |
+| 4 | Live on the internet, with the Scrub frontend, CI and README |
 
 ## Work only you can do
 
 **The golden set, end of Day 1, about 60–90 minutes.** You write 40 questions and find the right moment for each one by watching the video. If a model writes the correct answers, the evaluation only checks the model against itself.
 
-**The frontend description, before Day 4.** Day 4 has an empty slot for it. The backend already stores history, so the show/hide previous questions toggle only needs a screen.
+**The frontend design: done.** Four frames from the concept video are in `docs/design/`, and Step 4.4 describes every state. On Day 4 you check the page against them and take the README screenshot.
 
 ## If a step goes wrong
 
