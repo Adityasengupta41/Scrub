@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 import httpx
-from qdrant_client.common.client_exceptions import ResourceExhaustedResponse
+from qdrant_client.common.client_exceptions import QdrantException
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
 from ytrag.answer import PROMPT_VERSION, Answer, JsonLLM, answer_question
@@ -32,8 +32,8 @@ from ytrag.transcript import TranscriptLister
 
 logger = logging.getLogger(__name__)
 
-# ResourceExhaustedResponse is a 429 with a Retry-After header; it is not an UnexpectedResponse.
-QDRANT_ERRORS = (UnexpectedResponse, ResponseHandlingException, ResourceExhaustedResponse)
+# QdrantException covers a 429 with a Retry-After header, which is not an UnexpectedResponse.
+QDRANT_ERRORS = (UnexpectedResponse, ResponseHandlingException, QdrantException)
 TranscriptSource = Literal["youtube", "uploaded"]
 STAGES = ("embed", "search", "rerank", "llm", "total")
 
@@ -138,8 +138,12 @@ def _with_best_start(question: str, answer: Answer, jina: Reranker) -> Answer:
     return replace(answer, moment=moment, also_at=also_at, start_line=start_line)
 
 
-def _allow() -> None:
+def _nothing_to_give_back() -> None:
     pass
+
+
+def _allow() -> Callable[[], None]:
+    return _nothing_to_give_back
 
 
 def ask(
@@ -147,12 +151,13 @@ def ask(
     video_id: str,
     question: str,
     language: Language | None = None,
-    before_new_answer: Callable[[], None] = _allow,
+    before_new_answer: Callable[[], Callable[[], None]] = _allow,
     video: StoredVideo | None = None,
 ) -> Asked:
     """Answer from the cache, or by searching and one LLM call.
 
     `before_new_answer` runs only when the cache has no answer; it may raise to stop there.
+    It returns a function that undoes it, called if the question fails before the LLM call.
     `video` saves a lookup when the caller has already read it from the store.
     """
     timings_ms = dict.fromkeys(STAGES, 0)
@@ -172,7 +177,7 @@ def _ask(
     key: CacheKey,
     question: str,
     timings_ms: dict[str, int],
-    before_new_answer: Callable[[], None],
+    before_new_answer: Callable[[], Callable[[], None]],
 ) -> tuple[Answer, Lookup, RerankedBy | None]:
     exact = services.cache.find_exact(key, question)
     if exact is not None and exact.answer is not None:
@@ -183,11 +188,18 @@ def _ask(
     if cached.answer is not None:
         return cached.answer, cached, None
 
-    before_new_answer()
-    with _timed(timings_ms, "search"):
-        hits = search_with_vector(key.video_id, question, vector, "hybrid", store=services.store)
-    with _timed(timings_ms, "rerank"):
-        found = rerank_hits(question, hits, jina=services.jina)
+    give_back = before_new_answer()
+    found = None
+    try:
+        with _timed(timings_ms, "search"):
+            hits = search_with_vector(
+                key.video_id, question, vector, "hybrid", store=services.store
+            )
+        with _timed(timings_ms, "rerank"):
+            found = rerank_hits(question, hits, jina=services.jina)
+    finally:
+        if found is None:
+            give_back()
     with _timed(timings_ms, "llm"):
         answer = answer_question(question, key.language, found.hits, llm=services.llm)
     if found.reranked_by == "jina":  # otherwise Jina has just failed

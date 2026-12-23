@@ -199,8 +199,9 @@ Header `X-Session-Id: 3f0c1b9e-5a7d-4c86-9b1e-2d6f8a4e7c10`
 - `transcript_source` is `youtube`, or `uploaded` when a visitor pasted the transcript. Show a notice
   for `uploaded`: nobody has checked that the text belongs to the video.
 
-Limits on new answers. Answers from the cache never count, but a question that fails after the cache
-was checked does.
+Limits on new answers. Answers from the cache never count. Neither does a question that fails before
+the LLM is called, for example because the search failed. Once the LLM has been called, the question
+counts, even if the LLM then fails.
 
 | Limit | Per | Error |
 |---|---|---|

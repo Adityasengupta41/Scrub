@@ -5,7 +5,8 @@ import httpx
 import pytest
 from fakes import World
 from fastapi.testclient import TestClient
-from qdrant_client.http.exceptions import ResponseHandlingException
+from qdrant_client.common.client_exceptions import QdrantException, ResourceExhaustedResponse
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 from youtube_transcript_api import IpBlocked, TranscriptsDisabled, VideoUnavailable
 
 from ytrag.api import create_app
@@ -17,6 +18,13 @@ OTHER = "bbbbbbbbbbb"
 QUESTION = "What is binary search?"
 SESSION = {"X-Session-Id": "session-one-aaaaaa"}
 SECOND_SESSION = {"X-Session-Id": "session-two-bbbbbb"}
+QDRANT_FAILURES = [
+    ResponseHandlingException(httpx.ReadTimeout("too slow")),
+    ResourceExhaustedResponse("slow down", 3),
+    UnexpectedResponse(429, "Too Many Requests", b"", httpx.Headers()),
+    # What the client raises for a 429 whose Retry-After header is a date.
+    QdrantException("Retry-After header value is not a valid integer"),
+]
 PANEL = "0:00\nhello and welcome\n0:05\nbinary search halves the array\n"
 GROQ_DAILY = ProviderError(
     "Groq: HTTP 429: Rate limit reached for model `openai/gpt-oss-120b` in organization "
@@ -202,14 +210,68 @@ def test_groq_limits_for_the_day_and_the_minute_differ(api: TestClient, world: W
     assert_error(ask(api), 503, "BUSY")
 
 
-def test_qdrant_failure_is_busy(
+def break_qdrant(
+    monkeypatch: pytest.MonkeyPatch, world: World, method: str, error: Exception
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(world.client, method, fail)
+
+
+@pytest.mark.parametrize("error", QDRANT_FAILURES)
+@pytest.mark.parametrize("method", ["scroll", "retrieve", "query_points"])
+def test_every_qdrant_failure_while_asking_is_busy(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch, method: str, error: Exception
+) -> None:
+    world.index(VIDEO)
+    break_qdrant(monkeypatch, world, method, error)
+    assert_error(ask(api), 503, "BUSY")
+
+
+@pytest.mark.parametrize("error", QDRANT_FAILURES)
+def test_every_qdrant_failure_while_adding_a_video_is_busy(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    with monkeypatch.context() as broken:
+        break_qdrant(broken, world, "scroll", error)
+        assert_error(api.post("/api/videos", json={"url": VIDEO}), 503, "BUSY")
+    break_qdrant(monkeypatch, world, "upsert", error)
+    assert api.post("/api/videos", json={"url": VIDEO}).status_code == 202
+    failed = api.get(f"/api/videos/{VIDEO}").json()
+    assert failed["status"] == "failed"
+    assert failed["error"] == {
+        "code": "BUSY",
+        "message": "The service is busy. Wait a minute and try again.",
+    }
+
+
+def test_a_failed_search_counts_on_no_limit(
     api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(video_id: str) -> None:
-        raise ResponseHandlingException(ConnectionError("down"))
+    world.index(VIDEO)
+    with monkeypatch.context() as broken:
 
-    monkeypatch.setattr(world.services.store, "stored_video", fail)
-    assert_error(ask(api), 503, "BUSY")
+        def fail(*args: object) -> None:
+            raise QDRANT_FAILURES[0]
+
+        broken.setattr(world.services.store, "search_hybrid", fail)
+        for number in range(11):  # one more than the session may ask in an hour
+            assert_error(ask(api, f"What is step {number}?"), 503, "BUSY")
+    limits = api.app.state.limits  # type: ignore[attr-defined]
+    assert limits._budget._used == 0
+    assert not any(limits._questions._used.values())
+    assert ask(api).status_code == 200
+    assert limits._budget._used == 1
+
+
+def test_a_question_counts_once_the_llm_was_called(api: TestClient, world: World) -> None:
+    world.index(VIDEO)
+    world.llm.error = GROQ_MINUTE
+    for number in range(10):
+        assert_error(ask(api, f"What is step {number}?"), 503, "BUSY")
+    assert "60 minutes" in assert_error(ask(api, "What is step 10?"), 429, "BUSY")
+    assert api.app.state.limits._budget._used == 10  # type: ignore[attr-defined]
 
 
 def test_an_unexpected_error_shows_no_details(api: TestClient, world: World) -> None:
@@ -467,15 +529,17 @@ def test_history_is_kept_apart_between_sessions(api: TestClient, world: World) -
     assert_error(api.get("/api/history"), 422, "INVALID_REQUEST")
 
 
-def test_a_history_failure_does_not_lose_the_answer(
-    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("error", QDRANT_FAILURES)
+def test_a_failed_cache_and_history_save_do_not_lose_the_answer(
+    api: TestClient, world: World, monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
-    def fail(*args: object) -> None:
-        raise ResponseHandlingException(ConnectionError("down"))
-
     world.index(VIDEO)
-    monkeypatch.setattr(world.services.history, "add", fail)
-    assert ask(api).status_code == 200
+    break_qdrant(monkeypatch, world, "upsert", error)  # only the two saves use it here
+    response = ask(api)
+    assert (response.status_code, response.json()["summary"]) == (200, "It halves.")
+    monkeypatch.undo()
+    assert api.get("/api/history", headers=SESSION).json() == {"items": []}
+    assert ask(api).json()["cache"] == "miss"
 
 
 def test_health_calls_no_service() -> None:

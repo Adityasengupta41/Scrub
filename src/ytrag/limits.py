@@ -6,7 +6,7 @@ Counts are kept in memory only, so a restart clears them and no address is ever 
 import math
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
 from typing import Literal
 
@@ -41,8 +41,10 @@ class HourlyLimiter:
         self._lock = threading.Lock()
         self._used: dict[str, list[float]] = {}
 
-    def take(self, limits: dict[str, int]) -> None:
+    def take(self, limits: dict[str, int]) -> float:
         """Count one use for each name in `limits`, or raise LimitReached and count nothing.
+
+        Returns the time of the use, which give_back needs.
 
         `limits` maps a visitor's name to the uses it has in an hour.
         """
@@ -58,6 +60,14 @@ class HourlyLimiter:
                 raise LimitReached(self._action, max(waits))
             for visitor in limits:
                 self._used.setdefault(visitor, []).append(now)
+            return now
+
+    def give_back(self, visitors: Iterable[str], used_at: float) -> None:
+        with self._lock:
+            for visitor in visitors:
+                times = self._used.get(visitor, [])
+                if used_at in times:  # it may be over an hour old, and forgotten
+                    times.remove(used_at)
 
     def _forget_before(self, oldest: float) -> None:
         recent = {
@@ -81,7 +91,8 @@ class DailyBudget:
         self._day = today()
         self._used = 0
 
-    def take(self) -> None:
+    def take(self) -> date:
+        """Count one new answer. Returns its day, which give_back needs."""
         with self._lock:
             day = self._today()
             if day != self._day:
@@ -89,6 +100,12 @@ class DailyBudget:
             if self._used >= self._limit:
                 raise DailyBudgetUsed
             self._used += 1
+            return day
+
+    def give_back(self, day: date) -> None:
+        with self._lock:
+            if day == self._day:  # a new day has already started again from 0
+                self._used -= 1
 
 
 class Limits:
@@ -99,13 +116,25 @@ class Limits:
         self._uploads = HourlyLimiter("upload")
         self._budget = DailyBudget()
 
-    def take_answer(self, session_id: str, ip: str) -> None:
-        """Count one new answer. An answer that later fails counts."""
+    def take_answer(self, session_id: str, ip: str) -> Callable[[], None]:
+        """Count one new answer. Call the returned function to give the count back."""
+        visitors = {
+            f"session:{session_id}": QUESTIONS_PER_HOUR,
+            f"ip:{ip}": QUESTIONS_PER_HOUR_PER_IP,
+        }
         # The hourly limit goes first, so a visitor who is over it uses none of the budget.
-        self._questions.take(
-            {f"session:{session_id}": QUESTIONS_PER_HOUR, f"ip:{ip}": QUESTIONS_PER_HOUR_PER_IP}
-        )
-        self._budget.take()
+        used_at = self._questions.take(visitors)
+        try:
+            day = self._budget.take()
+        except DailyBudgetUsed:
+            self._questions.give_back(visitors, used_at)
+            raise
+
+        def give_back() -> None:
+            self._questions.give_back(visitors, used_at)
+            self._budget.give_back(day)
+
+        return give_back
 
     def take_upload(self, ip: str) -> None:
         self._uploads.take({f"ip:{ip}": UPLOADS_PER_HOUR})

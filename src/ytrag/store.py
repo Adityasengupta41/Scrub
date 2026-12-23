@@ -25,13 +25,17 @@ from qdrant_client.models import (
     VectorParams,
 )
 
-from ytrag.clients import EMBED_DIM, TIMEOUT_S
+from ytrag.clients import EMBED_DIM
 from ytrag.config import Settings
 from ytrag.models import Chunk, Line, VideoInfo
 
 COLLECTION = "ytrag_chunks"
 INDEXES = {"video_id": PayloadSchemaType.KEYWORD}
 LOCAL_PATH = "./qdrant_data"
+# For every call that does not ask for longer, because a student may be waiting for it.
+QDRANT_TIMEOUT_S = 10
+# For setting up collections and writing a video's chunks: slower, and in the background.
+QDRANT_WRITE_TIMEOUT_S = 30
 UPSERT_BATCH = 64
 SCROLL_PAGE = 256
 # Fixed so the same video and chunk always get the same point ID, on any machine.
@@ -67,7 +71,7 @@ def open_client(settings: Settings) -> QdrantClient:
         return QdrantClient(
             url=settings.require("qdrant_url"),
             api_key=settings.require("qdrant_api_key"),
-            timeout=int(TIMEOUT_S),
+            timeout=QDRANT_TIMEOUT_S,
         )
     try:
         # The API server opens the client in one thread and uses it in others.
@@ -92,7 +96,12 @@ def ensure_indexes(
     existing = client.get_collection(collection).payload_schema
     for name, schema in indexes.items():
         if name not in existing:
-            client.create_payload_index(collection, field_name=name, field_schema=schema)
+            client.create_payload_index(
+                collection,
+                field_name=name,
+                field_schema=schema,
+                timeout=QDRANT_WRITE_TIMEOUT_S,
+            )
 
 
 def point_id(video_id: str, chunk_idx: int) -> str:
@@ -189,6 +198,7 @@ class ChunkStore:
                 COLLECTION,
                 vectors_config={"dense": VectorParams(size=EMBED_DIM, distance=Distance.COSINE)},
                 sparse_vectors_config={"sparse": SparseVectorParams(modifier=Modifier.IDF)},
+                timeout=QDRANT_WRITE_TIMEOUT_S,
             )
         ensure_indexes(self._client, COLLECTION, INDEXES)
 
@@ -239,7 +249,9 @@ class ChunkStore:
 
     def delete_video(self, video_id: str) -> None:
         self._client.delete(
-            COLLECTION, points_selector=FilterSelector(filter=_video_filter(video_id))
+            COLLECTION,
+            points_selector=FilterSelector(filter=_video_filter(video_id)),
+            timeout=QDRANT_WRITE_TIMEOUT_S,
         )
 
     def add_chunks(
@@ -263,10 +275,17 @@ class ChunkStore:
             for chunk, dense_vector, (indices, values) in zip(chunks, dense, sparse, strict=True)
         ]
         for i in range(0, len(points), UPSERT_BATCH):
-            self._client.upsert(COLLECTION, points=points[i : i + UPSERT_BATCH])
+            self._client.upsert(
+                COLLECTION,
+                points=points[i : i + UPSERT_BATCH],
+                timeout=QDRANT_WRITE_TIMEOUT_S,
+            )
         # Last, so a crash or a lost connection before this leaves the video marked as partial.
         self._client.set_payload(
-            COLLECTION, payload={"complete": True}, points=_video_filter(source.video.video_id)
+            COLLECTION,
+            payload={"complete": True},
+            points=_video_filter(source.video.video_id),
+            timeout=QDRANT_WRITE_TIMEOUT_S,
         )
 
     def search_dense(self, video_id: str, dense: list[float], limit: int) -> list[Hit]:

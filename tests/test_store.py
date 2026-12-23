@@ -1,14 +1,20 @@
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from fakes import VECTOR
 from qdrant_client import QdrantClient
+from qdrant_client.http.exceptions import ResponseHandlingException
 
-from ytrag.cache import AnswerCache
+from ytrag.answer import not_covered
+from ytrag.cache import AnswerCache, CacheKey
 from ytrag.config import Settings
 from ytrag.history import HistoryStore
-from ytrag.store import ChunkStore, StoreError, open_client
+from ytrag.models import Chunk, Line, VideoInfo
+from ytrag.store import ChunkStore, Source, StoreError, open_client
 
 # Every field the app filters or sorts by, written out so a dropped index fails the test.
 EXPECTED_INDEXES = {
@@ -42,7 +48,7 @@ class FakeCloud:
     def get_collection(self, name: str) -> SimpleNamespace:
         return SimpleNamespace(payload_schema=dict.fromkeys(self.indexes[name]))
 
-    def create_payload_index(self, name: str, field_name: str, field_schema: object) -> None:
+    def create_payload_index(self, name: str, field_name: str, **config: object) -> None:
         if self.fail_after is not None and len(self.created) >= self.fail_after:
             raise ConnectionError("lost the store")
         self.indexes[name].add(field_name)
@@ -107,3 +113,75 @@ def test_indexes_lost_to_a_broken_connection_are_created_next_time(fail_after: i
     cloud.fail_after = None
     ensure_all(cloud)
     assert cloud.indexes == EXPECTED_INDEXES
+
+
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The timeout of every request a cloud client tries to send. Each request then fails."""
+    timeouts: list[float] = []
+
+    def refuse(client: httpx.Client, request: httpx.Request, **kwargs: object) -> httpx.Response:
+        phases = set(request.extensions["timeout"].values())
+        assert len(phases) == 1
+        timeouts.append(phases.pop())
+        raise httpx.ReadTimeout("too slow")
+
+    monkeypatch.setattr(httpx.Client, "send", refuse)
+    return timeouts
+
+
+@pytest.fixture
+def cloud_client(sent: list[float]) -> QdrantClient:
+    settings = Settings(
+        _env_file=None,
+        qdrant_mode="cloud",
+        qdrant_url="https://qdrant.invalid",
+        qdrant_api_key="not-a-key",
+    )
+    client = open_client(settings)
+    sent.clear()  # the client asks for the server's version when it is made
+    return client
+
+
+KEY = CacheKey("aaaaaaaaaaa", "en", 1, 1, "en")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda client: ChunkStore(client).stored_video("aaaaaaaaaaa"),
+        lambda client: ChunkStore(client).lines("aaaaaaaaaaa"),
+        lambda client: ChunkStore(client).search_dense("aaaaaaaaaaa", VECTOR, 5),
+        lambda client: ChunkStore(client).search_hybrid("aaaaaaaaaaa", VECTOR, [1], 5),
+        lambda client: AnswerCache(client, ChunkStore(client)).find_exact(KEY, "why?"),
+        lambda client: AnswerCache(client, ChunkStore(client)).find_similar(KEY, "why?", VECTOR),
+        lambda client: AnswerCache(client, ChunkStore(client)).save(
+            KEY, "why?", VECTOR, not_covered("en"), "jina"
+        ),
+        lambda client: HistoryStore(client).add("s", "aaaaaaaaaaa", "why?", {}),
+        lambda client: HistoryStore(client).recent("s", None, 5),
+        lambda client: HistoryStore(client).clear("s"),
+    ],
+)
+def test_calls_a_student_waits_for_give_up_after_ten_seconds(
+    cloud_client: QdrantClient, sent: list[float], call: Callable[[QdrantClient], object]
+) -> None:
+    with pytest.raises(ResponseHandlingException):
+        call(cloud_client)
+    assert sent == [10]
+
+
+def test_indexing_writes_may_take_longer(
+    cloud_client: QdrantClient, sent: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = ChunkStore(cloud_client)
+    with pytest.raises(ResponseHandlingException):
+        store.delete_video("aaaaaaaaaaa")
+    source = Source(VideoInfo("aaaaaaaaaaa", "Title", None), "en", "automatic")
+    chunks = [Chunk(0, (Line(0, 0.0, 4.0, "hello"),))]
+    with pytest.raises(ResponseHandlingException):
+        store.add_chunks(source, chunks, [VECTOR], [([1], [1.0])], 1)
+    monkeypatch.setattr(cloud_client, "upsert", lambda *args, **kwargs: None)
+    with pytest.raises(ResponseHandlingException):  # now from marking the video complete
+        store.add_chunks(source, chunks, [VECTOR], [([1], [1.0])], 1)
+    assert sent == [30, 30, 30]

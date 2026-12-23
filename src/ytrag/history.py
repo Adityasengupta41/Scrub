@@ -16,7 +16,7 @@ from qdrant_client.models import (
     PointStruct,
 )
 
-from ytrag.store import ensure_indexes
+from ytrag.store import QDRANT_WRITE_TIMEOUT_S, ensure_indexes
 
 COLLECTION = "ytrag_history"
 INDEXES = {
@@ -53,7 +53,9 @@ class HistoryStore:
 
     def ensure_collection(self) -> None:
         if not self._client.collection_exists(COLLECTION):
-            self._client.create_collection(COLLECTION, vectors_config={})
+            self._client.create_collection(
+                COLLECTION, vectors_config={}, timeout=QDRANT_WRITE_TIMEOUT_S
+            )
         ensure_indexes(self._client, COLLECTION, INDEXES)
 
     def add(self, session_id: str, video_id: str, question: str, answer: dict[str, object]) -> None:
