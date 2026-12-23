@@ -24,7 +24,7 @@ from ytrag.answer import Answer, not_covered, wrong_script
 from ytrag.clients import EMBED_DIM
 from ytrag.guard import may_share_answer, normalize_question
 from ytrag.retrieval import RerankedBy
-from ytrag.store import ChunkStore
+from ytrag.store import ChunkStore, ensure_indexes
 from ytrag.text import Language
 from ytrag.timestamps import resolve_moments
 
@@ -91,13 +91,11 @@ class AnswerCache:
         self._store = store
 
     def ensure_collection(self) -> None:
-        if self._client.collection_exists(COLLECTION):
-            return
-        self._client.create_collection(
-            COLLECTION, vectors_config=VectorParams(size=EMBED_DIM, distance=Distance.COSINE)
-        )
-        for name, schema in KEY_INDEXES.items():
-            self._client.create_payload_index(COLLECTION, field_name=name, field_schema=schema)
+        if not self._client.collection_exists(COLLECTION):
+            self._client.create_collection(
+                COLLECTION, vectors_config=VectorParams(size=EMBED_DIM, distance=Distance.COSINE)
+            )
+        ensure_indexes(self._client, COLLECTION, KEY_INDEXES)
 
     def count(self, video_id: str) -> int:
         return self._client.count(COLLECTION, count_filter=_video_filter(video_id)).count

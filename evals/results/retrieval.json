@@ -1,11 +1,11 @@
 {
-  "date": "2026-12-22",
+  "date": "2026-12-23",
   "models": {
     "embedding": "@cf/baai/bge-m3",
     "hybrid + rerank": "jina-reranker-v3.5",
     "hybrid + Cloudflare rerank": "@cf/baai/bge-reranker-base"
   },
-  "vector_store": "qdrant local",
+  "vector_store": "qdrant cloud",
   "question_set": "golden",
   "candidates": 20,
   "kept_after_rerank": 5,
@@ -19,11 +19,11 @@
   },
   "live_calls_this_run": {
     "embedding": 0,
-    "jina": 13,
-    "jina_tokens": 71483,
-    "cloudflare": 13
+    "jina": 15,
+    "jina_tokens": 77632,
+    "cloudflare": 15
   },
-  "jina_tokens_per_question": 8140.866666666667,
+  "jina_tokens_per_question": 8141.433333333333,
   "setups": {
     "dense": {
       "count": 30,
@@ -31,8 +31,8 @@
       "hit@3": 25,
       "hit@5": 26,
       "mrr@10": 0.7028,
-      "p50_ms": 513.1,
-      "p95_ms": 1531.3
+      "p50_ms": 1088.1,
+      "p95_ms": 2180.2
     },
     "sparse": {
       "count": 30,
@@ -40,35 +40,35 @@
       "hit@3": 15,
       "hit@5": 15,
       "mrr@10": 0.4333,
-      "p50_ms": 537.1,
-      "p95_ms": 1551.6
+      "p50_ms": 864.2,
+      "p95_ms": 1875.7
     },
     "hybrid": {
       "count": 30,
-      "hit@1": 16,
+      "hit@1": 15,
       "hit@3": 25,
       "hit@5": 26,
-      "mrr@10": 0.6917,
-      "p50_ms": 550.2,
-      "p95_ms": 1567.7
+      "mrr@10": 0.675,
+      "p50_ms": 992.1,
+      "p95_ms": 2075.5
     },
     "hybrid + rerank": {
       "count": 30,
-      "hit@1": 24,
+      "hit@1": 23,
       "hit@3": 27,
       "hit@5": 28,
-      "mrr@10": 0.8503,
-      "p50_ms": 1142.7,
-      "p95_ms": 2390.6
+      "mrr@10": 0.8331,
+      "p50_ms": 1597.3,
+      "p95_ms": 3264.8
     },
     "hybrid + Cloudflare rerank": {
       "count": 30,
       "hit@1": 19,
       "hit@3": 23,
       "hit@5": 26,
-      "mrr@10": 0.7209,
-      "p50_ms": 1088.0,
-      "p95_ms": 1991.9
+      "mrr@10": 0.7264,
+      "p50_ms": 1604.5,
+      "p95_ms": 2744.2
     }
   },
   "groups": {
@@ -90,10 +90,10 @@
         },
         "hybrid": {
           "count": 15,
-          "hit@1": 11,
+          "hit@1": 10,
           "hit@3": 15,
           "hit@5": 15,
-          "mrr@10": 0.8556
+          "mrr@10": 0.8222
         },
         "hybrid + rerank": {
           "count": 15,
@@ -107,7 +107,7 @@
           "hit@1": 12,
           "hit@3": 15,
           "hit@5": 15,
-          "mrr@10": 0.8778
+          "mrr@10": 0.8889
         }
       },
       "hi": {
@@ -134,10 +134,10 @@
         },
         "hybrid + rerank": {
           "count": 15,
-          "hit@1": 10,
+          "hit@1": 9,
           "hit@3": 12,
           "hit@5": 13,
-          "mrr@10": 0.7451
+          "mrr@10": 0.7106
         },
         "hybrid + Cloudflare rerank": {
           "count": 15,
@@ -176,7 +176,7 @@
           "hit@1": 1,
           "hit@3": 3,
           "hit@5": 3,
-          "mrr@10": 0.494
+          "mrr@10": 0.4896
         },
         "hybrid + Cloudflare rerank": {
           "count": 4,
@@ -210,10 +210,10 @@
         },
         "hybrid + rerank": {
           "count": 4,
-          "hit@1": 4,
+          "hit@1": 3,
           "hit@3": 4,
           "hit@5": 4,
-          "mrr@10": 1.0
+          "mrr@10": 0.875
         },
         "hybrid + Cloudflare rerank": {
           "count": 4,
@@ -257,7 +257,7 @@
           "hit@1": 7,
           "hit@3": 8,
           "hit@5": 8,
-          "mrr@10": 0.9167
+          "mrr@10": 0.9375
         }
       },
       "hi": {
@@ -314,10 +314,10 @@
         },
         "hybrid": {
           "count": 10,
-          "hit@1": 3,
+          "hit@1": 2,
           "hit@3": 6,
           "hit@5": 7,
-          "mrr@10": 0.4917
+          "mrr@10": 0.4417
         },
         "hybrid + rerank": {
           "count": 10,
@@ -363,7 +363,7 @@
           "hit@1": 3,
           "hit@3": 5,
           "hit@5": 6,
-          "mrr@10": 0.522
+          "mrr@10": 0.5198
         },
         "hybrid + Cloudflare rerank": {
           "count": 8,
@@ -391,7 +391,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 1552.4,
+          "latency_ms": 2811.5,
           "top5": [
             {
               "start": 703.2,
@@ -422,7 +422,7 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 1574.9,
+          "latency_ms": 1897.8,
           "top5": [
             {
               "start": 703.2,
@@ -433,11 +433,6 @@
               "start": 0.0,
               "end": 44.76,
               "text": "You will find tons of high-quality Python tutorials on YouTube. What I want to do different in this Python crash course is teach you Python by keeping in mind the use case of AI. So, if you are an AI "
-            },
-            {
-              "start": 805.64,
-              "end": 849.48,
-              "text": "And here, I can use markdown language. I can say data types tutorial in Python, see? This way you can document these things. So, here I want to add one more markdown saying that for naming convention "
             },
             {
               "start": 1046.28,
@@ -448,12 +443,17 @@
               "start": 1012.32,
               "end": 1055.2,
               "text": "print revenue. So, for loop will take these elements one by one, and it will do the operation. In Python, the block is specified by indentation. If it was JavaScript or Java, you know, you will use th"
+            },
+            {
+              "start": 805.64,
+              "end": 849.48,
+              "text": "And here, I can use markdown language. I can say data types tutorial in Python, see? This way you can document these things. So, here I want to add one more markdown saying that for naming convention "
             }
           ]
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 1590.5,
+          "latency_ms": 2041.2,
           "top5": [
             {
               "start": 703.2,
@@ -464,11 +464,6 @@
               "start": 737.72,
               "end": 780.24,
               "text": "in Python, there is this style guide called PEP 8, okay? So, according to PEP 8, the variables should be defined using snake case convention. Snake case is basically you have your words in small case,"
-            },
-            {
-              "start": 805.64,
-              "end": 849.48,
-              "text": "And here, I can use markdown language. I can say data types tutorial in Python, see? This way you can document these things. So, here I want to add one more markdown saying that for naming convention "
             },
             {
               "start": 0.0,
@@ -479,12 +474,17 @@
               "start": 1184.12,
               "end": 1227.28,
               "text": "This is how you refer to a variable inside format string. Whenever you put F in front of double quote, it becomes a format string. Inside the format string, you can refer to a variable, so see, I is a"
+            },
+            {
+              "start": 1046.28,
+              "end": 1089.36,
+              "text": "to refer to the revenue variable you can say this, see? Or you can use something called Python format string. So, format string starts with F, and you can specify a variable inside the string, see? In"
             }
           ]
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 2569.0,
+          "latency_ms": 3070.8,
           "top5": [
             {
               "start": 703.2,
@@ -502,9 +502,9 @@
               "text": "And here, I can use markdown language. I can say data types tutorial in Python, see? This way you can document these things. So, here I want to add one more markdown saying that for naming convention "
             },
             {
-              "start": 1220.6,
-              "end": 1265.28,
-              "text": ".2f, which means it will print only two decimal places. Now, you want to say, \"Okay, this is for quarter one.\" See, instead of 0 1 2, you want to say Q1, Q2, Q3. So, see, index is always starts with z"
+              "start": 2026.2,
+              "end": 2070.72,
+              "text": "single variable, then that type of that single variable will be a tuple. See, whenever you are saying this, uh one variable {comma} another variable, essentially it is a tuple. If you say something li"
             },
             {
               "start": 2414.68,
@@ -515,7 +515,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 2042.3,
+          "latency_ms": 2905.3,
           "top5": [
             {
               "start": 703.2,
@@ -561,7 +561,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 500.1,
+          "latency_ms": 1684.4,
           "top5": [
             {
               "start": 875.28,
@@ -592,7 +592,7 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 523.9,
+          "latency_ms": 841.6,
           "top5": [
             {
               "start": 875.28,
@@ -623,7 +623,7 @@
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 538.5,
+          "latency_ms": 1184.0,
           "top5": [
             {
               "start": 875.28,
@@ -641,20 +641,20 @@
               "text": "so fin object in each iteration will contain Q1, Q2, Q3. So, I will say profit is fin revenue minus expenses, and fin margin is this. Once this loop is executed, when I print financials, see, financia"
             },
             {
+              "start": 1675.92,
+              "end": 1720.88,
+              "text": "For example, purple. Purple is red 128, green zero, and blue 128. You can define purple color using tuple. So, tuple is sort of like a list, see? But in list, you use square bracket. Here, instead of "
+            },
+            {
               "start": 1504.08,
               "end": 1544.44,
               "text": "Q1 and the value is another dictionary, see? So this is an outer dictionary and the value of each of the element is another dictionary. So Q1, Q2, Q3. And then to iterate over key and value, okay? So "
-            },
-            {
-              "start": 1397.72,
-              "end": 1441.0,
-              "text": "like Q1 object, which contains revenue and expenses both. If you want to add a new value right here, you can add that. You can just simply say fin of profit. When I do that, it will create a new key i"
             }
           ]
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1189.6,
+          "latency_ms": 1794.5,
           "top5": [
             {
               "start": 875.28,
@@ -685,7 +685,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 804.6,
+          "latency_ms": 2355.8,
           "top5": [
             {
               "start": 875.28,
@@ -731,7 +731,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 247.2,
+          "latency_ms": 943.8,
           "top5": [
             {
               "start": 1675.92,
@@ -762,12 +762,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 269.5,
+          "latency_ms": 963.1,
           "top5": []
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 281.9,
+          "latency_ms": 594.8,
           "top5": [
             {
               "start": 1675.92,
@@ -798,7 +798,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 685.5,
+          "latency_ms": 998.3,
           "top5": [
             {
               "start": 1675.92,
@@ -829,7 +829,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 1219.2,
+          "latency_ms": 1532.0,
           "top5": [
             {
               "start": 1675.92,
@@ -875,7 +875,7 @@
       "setups": {
         "dense": {
           "rank": 3,
-          "latency_ms": 754.6,
+          "latency_ms": 1322.6,
           "top5": [
             {
               "start": 2275.0,
@@ -906,7 +906,7 @@
         },
         "sparse": {
           "rank": 3,
-          "latency_ms": 680.9,
+          "latency_ms": 990.1,
           "top5": [
             {
               "start": 2275.0,
@@ -929,15 +929,15 @@
               "text": "Q1 and the value is another dictionary, see? So this is an outer dictionary and the value of each of the element is another dictionary. So Q1, Q2, Q3. And then to iterate over key and value, okay? So "
             },
             {
-              "start": 1327.8,
-              "end": 1372.52,
-              "text": "on. That would be nice, right? So, that is something that you can do using something called dictionary. Dictionary is like a hash map, if you have done Java programming. Hash map, okay? A And And the "
+              "start": 1466.96,
+              "end": 1511.28,
+              "text": "so fin object in each iteration will contain Q1, Q2, Q3. So, I will say profit is fin revenue minus expenses, and fin margin is this. Once this loop is executed, when I print financials, see, financia"
             }
           ]
         },
         "hybrid": {
           "rank": 3,
-          "latency_ms": 689.9,
+          "latency_ms": 1244.5,
           "top5": [
             {
               "start": 2275.0,
@@ -960,15 +960,15 @@
               "text": "so here, see, you have review label score, everything. Folks, whenever you have uh this kind of project, it is necessary that you have a good readme.md. And nowadays with AI, you can do this easily. I"
             },
             {
-              "start": 1327.8,
-              "end": 1372.52,
-              "text": "on. That would be nice, right? So, that is something that you can do using something called dictionary. Dictionary is like a hash map, if you have done Java programming. Hash map, okay? A And And the "
+              "start": 1504.08,
+              "end": 1544.44,
+              "text": "Q1 and the value is another dictionary, see? So this is an outer dictionary and the value of each of the element is another dictionary. So Q1, Q2, Q3. And then to iterate over key and value, okay? So "
             }
           ]
         },
         "hybrid + rerank": {
           "rank": 3,
-          "latency_ms": 1070.5,
+          "latency_ms": 1657.5,
           "top5": [
             {
               "start": 2310.64,
@@ -986,20 +986,20 @@
               "text": "dictionary, okay? And when you say type, it says dict, okay? Here, by the way, you can do this as well, okay? Both are equally valid. Now, when I want to calculate the margin, or let's say profit for "
             },
             {
-              "start": 1327.8,
-              "end": 1372.52,
-              "text": "on. That would be nice, right? So, that is something that you can do using something called dictionary. Dictionary is like a hash map, if you have done Java programming. Hash map, okay? A And And the "
-            },
-            {
               "start": 1397.72,
               "end": 1441.0,
               "text": "like Q1 object, which contains revenue and expenses both. If you want to add a new value right here, you can add that. You can just simply say fin of profit. When I do that, it will create a new key i"
+            },
+            {
+              "start": 1327.8,
+              "end": 1372.52,
+              "text": "on. That would be nice, right? So, that is something that you can do using something called dictionary. Dictionary is like a hash map, if you have done Java programming. Hash map, okay? A And And the "
             }
           ]
         },
         "hybrid + Cloudflare rerank": {
           "rank": 3,
-          "latency_ms": 1032.7,
+          "latency_ms": 2350.7,
           "top5": [
             {
               "start": 2275.0,
@@ -1045,7 +1045,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 273.3,
+          "latency_ms": 618.8,
           "top5": [
             {
               "start": 1607.24,
@@ -1076,12 +1076,17 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 308.8,
+          "latency_ms": 616.7,
           "top5": [
             {
               "start": 1607.24,
               "end": 1651.88,
               "text": "zero, then you will skip that particular value. So I'm going to skip the value here. And then I will do continue. Continue means it will go to next iteration. It will not execute the code that I'm goi"
+            },
+            {
+              "start": 4290.2,
+              "end": 4334.48,
+              "text": "to load the JSON, so there is this method called JSON.load_string, okay? response.text, what it does is it will convert a string, this is string, okay? It will convert that into a dictionary. But when"
             },
             {
               "start": 7302.84,
@@ -1094,20 +1099,15 @@
               "text": "so fin object in each iteration will contain Q1, Q2, Q3. So, I will say profit is fin revenue minus expenses, and fin margin is this. Once this loop is executed, when I print financials, see, financia"
             },
             {
-              "start": 7093.88,
-              "end": 7138.28,
-              "text": "Okay? Okay, I was getting init_db not imported from database because I did not have this saved. Now, I have it saved, that is init_db, and that's what I am calling. So, let's run this again. I'm going"
-            },
-            {
-              "start": 422.52,
-              "end": 466.24,
-              "text": "first topic we'll look into is data types in Python. So, let's give a name to our notebook. So, I will say data types and for loop. We'll cover for loop as well. Assume you are a CEO of a company. You"
+              "start": 1046.28,
+              "end": 1089.36,
+              "text": "to refer to the revenue variable you can say this, see? Or you can use something called Python format string. So, format string starts with F, and you can specify a variable inside the string, see? In"
             }
           ]
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 316.3,
+          "latency_ms": 2007.6,
           "top5": [
             {
               "start": 1607.24,
@@ -1115,14 +1115,14 @@
               "text": "zero, then you will skip that particular value. So I'm going to skip the value here. And then I will do continue. Continue means it will go to next iteration. It will not execute the code that I'm goi"
             },
             {
+              "start": 4290.2,
+              "end": 4334.48,
+              "text": "to load the JSON, so there is this method called JSON.load_string, okay? response.text, what it does is it will convert a string, this is string, okay? It will convert that into a dictionary. But when"
+            },
+            {
               "start": 4010.04,
               "end": 4054.28,
               "text": "will keep on adding to this particular list. And this is a convention that they use in LLM, where you say role is user, parts, whatever. And this code is same as before, but in the contents, instead o"
-            },
-            {
-              "start": 7302.84,
-              "end": 7347.2,
-              "text": "was a pretty good project because you covered database, you covered back end using Fast API, you made calls to LLMs, you had a front end in Streamlit, you used Python's virtual environment, you used f"
             },
             {
               "start": 1466.96,
@@ -1138,7 +1138,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 844.8,
+          "latency_ms": 2422.8,
           "top5": [
             {
               "start": 1607.24,
@@ -1146,9 +1146,9 @@
               "text": "zero, then you will skip that particular value. So I'm going to skip the value here. And then I will do continue. Continue means it will go to next iteration. It will not execute the code that I'm goi"
             },
             {
-              "start": 1535.6,
-              "end": 1579.8,
-              "text": "So you see, in each iteration, it is printing Q1. So here is key value, okay? For key value in financials.items. Items is a very convenient method to access the keys and values. So here now you can wr"
+              "start": 977.24,
+              "end": 1019.24,
+              "text": "will give you this. Len of revenues will give you the length of that particular list. If you refer to an index, let's say 10, we don't have 10 elements, then it will throw an error. All right, now let"
             },
             {
               "start": 1850.68,
@@ -1156,20 +1156,20 @@
               "text": "have to practice along with me. And to practice, you need to work on the exercises, a new problem statement. So, I have defined a problem statement here. Please practice it on your own. If you're stuc"
             },
             {
+              "start": 1535.6,
+              "end": 1579.8,
+              "text": "So you see, in each iteration, it is printing Q1. So here is key value, okay? For key value in financials.items. Items is a very convenient method to access the keys and values. So here now you can wr"
+            },
+            {
               "start": 4010.04,
               "end": 4054.28,
               "text": "will keep on adding to this particular list. And this is a convention that they use in LLM, where you say role is user, parts, whatever. And this code is same as before, but in the contents, instead o"
-            },
-            {
-              "start": 1466.96,
-              "end": 1511.28,
-              "text": "so fin object in each iteration will contain Q1, Q2, Q3. So, I will say profit is fin revenue minus expenses, and fin margin is this. Once this loop is executed, when I print financials, see, financia"
             }
           ]
         },
         "hybrid + Cloudflare rerank": {
-          "rank": 3,
-          "latency_ms": 709.2,
+          "rank": 2,
+          "latency_ms": 2475.3,
           "top5": [
             {
               "start": 1466.96,
@@ -1177,14 +1177,14 @@
               "text": "so fin object in each iteration will contain Q1, Q2, Q3. So, I will say profit is fin revenue minus expenses, and fin margin is this. Once this loop is executed, when I print financials, see, financia"
             },
             {
-              "start": 703.2,
-              "end": 746.76,
-              "text": "And the type of the this variable will be string, and you can also say len. So, len is a function which will let you uh count the characters. So, if you count characters, you know, totally it will be "
-            },
-            {
               "start": 1607.24,
               "end": 1651.88,
               "text": "zero, then you will skip that particular value. So I'm going to skip the value here. And then I will do continue. Continue means it will go to next iteration. It will not execute the code that I'm goi"
+            },
+            {
+              "start": 1046.28,
+              "end": 1089.36,
+              "text": "to refer to the revenue variable you can say this, see? Or you can use something called Python format string. So, format string starts with F, and you can specify a variable inside the string, see? In"
             },
             {
               "start": 977.24,
@@ -1215,7 +1215,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 1135.0,
+          "latency_ms": 1886.7,
           "top5": [
             {
               "start": 1955.52,
@@ -1246,7 +1246,7 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 1152.8,
+          "latency_ms": 1475.5,
           "top5": [
             {
               "start": 1955.52,
@@ -1277,7 +1277,7 @@
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 1164.1,
+          "latency_ms": 1476.0,
           "top5": [
             {
               "start": 1955.52,
@@ -1308,7 +1308,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1561.5,
+          "latency_ms": 2492.4,
           "top5": [
             {
               "start": 2026.2,
@@ -1339,7 +1339,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 1507.8,
+          "latency_ms": 2073.5,
           "top5": [
             {
               "start": 2026.2,
@@ -1385,7 +1385,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 575.6,
+          "latency_ms": 918.9,
           "top5": [
             {
               "start": 2129.64,
@@ -1416,12 +1416,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 598.0,
+          "latency_ms": 915.2,
           "top5": []
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 611.8,
+          "latency_ms": 1130.3,
           "top5": [
             {
               "start": 2129.64,
@@ -1452,7 +1452,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1005.7,
+          "latency_ms": 1524.3,
           "top5": [
             {
               "start": 2129.64,
@@ -1483,7 +1483,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 936.4,
+          "latency_ms": 1455.0,
           "top5": [
             {
               "start": 2129.64,
@@ -1529,7 +1529,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 255.2,
+          "latency_ms": 597.7,
           "top5": [
             {
               "start": 2167.52,
@@ -1560,12 +1560,17 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 279.1,
+          "latency_ms": 600.7,
           "top5": [
             {
               "start": 2204.52,
               "end": 2249.36,
               "text": "thing called args. Okay, so I will define a new function called calculate total expense, and I will say star args. So, let me just print args to see what it will do. So, here I will just say calculate"
+            },
+            {
+              "start": 1955.52,
+              "end": 2000.24,
+              "text": "and when you say 50 is my revenue, expenses 10. See, it is calculating that. So, now it has become sort of like calculator, okay? It has become it's a function in calculator where you can supply any r"
             },
             {
               "start": 2167.52,
@@ -1576,11 +1581,6 @@
               "start": 2241.32,
               "end": 2284.28,
               "text": "on it. And see, now let me just My total expense is 18. I can keep on adding this. So, args allow you to pass dynamic number of arguments in your Python function. Now, I don't like this function becau"
-            },
-            {
-              "start": 1955.52,
-              "end": 2000.24,
-              "text": "and when you say 50 is my revenue, expenses 10. See, it is calculating that. So, now it has become sort of like calculator, okay? It has become it's a function in calculator where you can supply any r"
             },
             {
               "start": 3699.24,
@@ -1591,7 +1591,7 @@
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 289.8,
+          "latency_ms": 599.8,
           "top5": [
             {
               "start": 2167.52,
@@ -1599,40 +1599,40 @@
               "text": "when I went to Google IO, let's say this was my food expense and this was my Waymo car expense. By the way, Waymo car was awesome, okay? I felt as if the ghost is riding my car. This is fine, but let'"
             },
             {
-              "start": 2241.32,
-              "end": 2284.28,
-              "text": "on it. And see, now let me just My total expense is 18. I can keep on adding this. So, args allow you to pass dynamic number of arguments in your Python function. Now, I don't like this function becau"
-            },
-            {
               "start": 2204.52,
               "end": 2249.36,
               "text": "thing called args. Okay, so I will define a new function called calculate total expense, and I will say star args. So, let me just print args to see what it will do. So, here I will just say calculate"
             },
             {
-              "start": 3107.6,
-              "end": 3150.68,
-              "text": "that be something amazing? So, let's do that. So, here I'm going to define a function called generate recipe where it will take a list of ingredients. You know, tomatoes, potatoes, wheat flour, whatev"
-            },
-            {
               "start": 1955.52,
               "end": 2000.24,
               "text": "and when you say 50 is my revenue, expenses 10. See, it is calculating that. So, now it has become sort of like calculator, okay? It has become it's a function in calculator where you can supply any r"
+            },
+            {
+              "start": 2241.32,
+              "end": 2284.28,
+              "text": "on it. And see, now let me just My total expense is 18. I can keep on adding this. So, args allow you to pass dynamic number of arguments in your Python function. Now, I don't like this function becau"
+            },
+            {
+              "start": 669.36,
+              "end": 712.96,
+              "text": "Uh I would love to have a Mexican food. So, see here there is a single quote and double quote, okay? So, for this kind of scenarios, it is useful. If you have more than one line of string, you can dec"
             }
           ]
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 689.0,
+          "latency_ms": 1010.1,
           "top5": [
-            {
-              "start": 2167.52,
-              "end": 2211.52,
-              "text": "when I went to Google IO, let's say this was my food expense and this was my Waymo car expense. By the way, Waymo car was awesome, okay? I felt as if the ghost is riding my car. This is fine, but let'"
-            },
             {
               "start": 2204.52,
               "end": 2249.36,
               "text": "thing called args. Okay, so I will define a new function called calculate total expense, and I will say star args. So, let me just print args to see what it will do. So, here I will just say calculate"
+            },
+            {
+              "start": 2167.52,
+              "end": 2211.52,
+              "text": "when I went to Google IO, let's say this was my food expense and this was my Waymo car expense. By the way, Waymo car was awesome, okay? I felt as if the ghost is riding my car. This is fine, but let'"
             },
             {
               "start": 2241.32,
@@ -1640,20 +1640,20 @@
               "text": "on it. And see, now let me just My total expense is 18. I can keep on adding this. So, args allow you to pass dynamic number of arguments in your Python function. Now, I don't like this function becau"
             },
             {
-              "start": 1920.36,
-              "end": 1965.28,
-              "text": "something that can modularize our code. And that way is function. The way you define function in Python is by saying d e f, then the name of the function, let's say calculate margin, and then the inpu"
-            },
-            {
               "start": 1955.52,
               "end": 2000.24,
               "text": "and when you say 50 is my revenue, expenses 10. See, it is calculating that. So, now it has become sort of like calculator, okay? It has become it's a function in calculator where you can supply any r"
+            },
+            {
+              "start": 3107.6,
+              "end": 3150.68,
+              "text": "that be something amazing? So, let's do that. So, here I'm going to define a function called generate recipe where it will take a list of ingredients. You know, tomatoes, potatoes, wheat flour, whatev"
             }
           ]
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 679.5,
+          "latency_ms": 1361.6,
           "top5": [
             {
               "start": 2204.52,
@@ -1676,9 +1676,9 @@
               "text": "Uh I would love to have a Mexican food. So, see here there is a single quote and double quote, okay? So, for this kind of scenarios, it is useful. If you have more than one line of string, you can dec"
             },
             {
-              "start": 1920.36,
-              "end": 1965.28,
-              "text": "something that can modularize our code. And that way is function. The way you define function in Python is by saying d e f, then the name of the function, let's say calculate margin, and then the inpu"
+              "start": 2344.2,
+              "end": 2388.72,
+              "text": "chai wala. Now, let's talk about a very important topic of classes and objects in Python. Classes and objects are used to do something called object-oriented programming or OOP in software. If you are"
             }
           ]
         }
@@ -1699,7 +1699,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 281.4,
+          "latency_ms": 1318.5,
           "top5": [
             {
               "start": 2414.68,
@@ -1730,7 +1730,7 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 303.8,
+          "latency_ms": 624.9,
           "top5": [
             {
               "start": 2414.68,
@@ -1748,20 +1748,20 @@
               "text": "methods, all these properties actually, name and salary are properties, and you have method. You can have additional method. You can have another method called send email. Employee can send email and "
             },
             {
+              "start": 2797.84,
+              "end": 2841.36,
+              "text": "between your regular class and by identity class. Okay. Now, I can say dal.title and it will do that. Now see, title here is a string. Instead of string, if I assign number, what's going to happen is "
+            },
+            {
               "start": 6676.72,
               "end": 6721.24,
               "text": "This is something we have done before. Now, to define an endpoint, you will do something like this, okay? So, here you are creating an endpoint called less analyze, where you will pass a review. Now, "
-            },
-            {
-              "start": 2692.92,
-              "end": 2737.84,
-              "text": "It's a very simple concept, essentially. You have this class as a blueprint, and then these objects which you are creating are the individual instance of the class, and they can interact, and when you"
             }
           ]
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 318.2,
+          "latency_ms": 738.3,
           "top5": [
             {
               "start": 2414.68,
@@ -1769,14 +1769,14 @@
               "text": "bundle data and behavior into a single entity and that entity is called class. The way you define class in Python is you will say class and the name of the class, which is employee here, and then you "
             },
             {
-              "start": 2692.92,
-              "end": 2737.84,
-              "text": "It's a very simple concept, essentially. You have this class as a blueprint, and then these objects which you are creating are the individual instance of the class, and they can interact, and when you"
-            },
-            {
               "start": 2584.88,
               "end": 2629.76,
               "text": "methods, all these properties actually, name and salary are properties, and you have method. You can have additional method. You can have another method called send email. Employee can send email and "
+            },
+            {
+              "start": 2692.92,
+              "end": 2737.84,
+              "text": "It's a very simple concept, essentially. You have this class as a blueprint, and then these objects which you are creating are the individual instance of the class, and they can interact, and when you"
             },
             {
               "start": 2517.16,
@@ -1784,15 +1784,15 @@
               "text": "Okay? And Mohan's salary is 80,000, okay? $80,000. See? This is how you create the first employee. It's it's so easy. And I can say Okay, let me create this and I can say employee.name. See, it is Moh"
             },
             {
-              "start": 6676.72,
-              "end": 6721.24,
-              "text": "This is something we have done before. Now, to define an endpoint, you will do something like this, okay? So, here you are creating an endpoint called less analyze, where you will pass a review. Now, "
+              "start": 2657.32,
+              "end": 2701.28,
+              "text": "the person who is watching the video is also human, okay? So, individual humans are the instance of the class humanity. So, here, let's say this is my name, and I can say get age, and it will get the "
             }
           ]
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 732.2,
+          "latency_ms": 1160.4,
           "top5": [
             {
               "start": 2414.68,
@@ -1823,7 +1823,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 796.3,
+          "latency_ms": 1559.7,
           "top5": [
             {
               "start": 2414.68,
@@ -1869,7 +1869,7 @@
       "setups": {
         "dense": {
           "rank": 2,
-          "latency_ms": 840.8,
+          "latency_ms": 1534.0,
           "top5": [
             {
               "start": 2692.92,
@@ -1900,12 +1900,17 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 865.4,
+          "latency_ms": 1301.9,
           "top5": [
             {
               "start": 2729.12,
               "end": 2773.56,
               "text": "Pydantic. So, that will install the module for you. And let's say you are defining a class for a recipe. So, a recipe can have title and calories. So, in Pydantic, the way it works is you have a class"
+            },
+            {
+              "start": 2692.92,
+              "end": 2737.84,
+              "text": "It's a very simple concept, essentially. You have this class as a blueprint, and then these objects which you are creating are the individual instance of the class, and they can interact, and when you"
             },
             {
               "start": 6676.72,
@@ -1913,35 +1918,30 @@
               "text": "This is something we have done before. Now, to define an endpoint, you will do something like this, okay? So, here you are creating an endpoint called less analyze, where you will pass a review. Now, "
             },
             {
-              "start": 2692.92,
-              "end": 2737.84,
-              "text": "It's a very simple concept, essentially. You have this class as a blueprint, and then these objects which you are creating are the individual instance of the class, and they can interact, and when you"
-            },
-            {
               "start": 4325.56,
               "end": 4370.12,
               "text": "something like only this without JSON, okay? If I do that, it gives me a nice dictionary object. But here I got an error because of this extra preamble that I have. Now, of course, you can do some pro"
             },
             {
-              "start": 4395.36,
-              "end": 4438.88,
-              "text": "content config, where the structure type is JSON, and the schema is this class recipe. So, now Gemini LLM knows that it has to produce output which adheres to this particular schema. So, let's call th"
+              "start": 6574.56,
+              "end": 6616.56,
+              "text": "virtual environment, because see, if I I run Python right now, right? See, it will use the global Python version, which is 3.1 4. whatever, right? But what I want is I want to use whatever is in my vi"
             }
           ]
         },
         "hybrid": {
-          "rank": 1,
-          "latency_ms": 874.9,
+          "rank": 2,
+          "latency_ms": 1187.2,
           "top5": [
-            {
-              "start": 2729.12,
-              "end": 2773.56,
-              "text": "Pydantic. So, that will install the module for you. And let's say you are defining a class for a recipe. So, a recipe can have title and calories. So, in Pydantic, the way it works is you have a class"
-            },
             {
               "start": 2692.92,
               "end": 2737.84,
               "text": "It's a very simple concept, essentially. You have this class as a blueprint, and then these objects which you are creating are the individual instance of the class, and they can interact, and when you"
+            },
+            {
+              "start": 2729.12,
+              "end": 2773.56,
+              "text": "Pydantic. So, that will install the module for you. And let's say you are defining a class for a recipe. So, a recipe can have title and calories. So, in Pydantic, the way it works is you have a class"
             },
             {
               "start": 6676.72,
@@ -1962,7 +1962,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1465.2,
+          "latency_ms": 1615.9,
           "top5": [
             {
               "start": 2729.12,
@@ -1993,7 +1993,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 1079.6,
+          "latency_ms": 1651.2,
           "top5": [
             {
               "start": 2729.12,
@@ -2043,7 +2043,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 218.9,
+          "latency_ms": 1172.4,
           "top5": [
             {
               "start": 3944.32,
@@ -2074,7 +2074,7 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 241.5,
+          "latency_ms": 567.1,
           "top5": [
             {
               "start": 3944.32,
@@ -2105,7 +2105,7 @@
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 254.8,
+          "latency_ms": 563.1,
           "top5": [
             {
               "start": 3944.32,
@@ -2128,15 +2128,15 @@
               "text": "done with it. If you do something like this, you know, joke.txt, this particular thing, okay? And if you do F.write, etc., okay? Then later on you have to do F.close. And sometimes people forget to cl"
             },
             {
-              "start": 3910.32,
-              "end": 3953.12,
-              "text": "did not see that red error, which means program did not crash. It went here, okay? And through this e, it provided you the exact error details. And here is the exercise for you. What I want is you to "
+              "start": 4010.04,
+              "end": 4054.28,
+              "text": "will keep on adding to this particular list. And this is a convention that they use in LLM, where you say role is user, parts, whatever. And this code is same as before, but in the contents, instead o"
             }
           ]
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 894.5,
+          "latency_ms": 983.6,
           "top5": [
             {
               "start": 3977.12,
@@ -2167,7 +2167,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 514.1,
+          "latency_ms": 1302.3,
           "top5": [
             {
               "start": 3944.32,
@@ -2213,7 +2213,7 @@
       "setups": {
         "dense": {
           "rank": 2,
-          "latency_ms": 530.5,
+          "latency_ms": 873.9,
           "top5": [
             {
               "start": 3838.344,
@@ -2244,7 +2244,7 @@
         },
         "sparse": {
           "rank": 2,
-          "latency_ms": 554.3,
+          "latency_ms": 871.3,
           "top5": [
             {
               "start": 3838.344,
@@ -2275,7 +2275,7 @@
         },
         "hybrid": {
           "rank": 2,
-          "latency_ms": 573.8,
+          "latency_ms": 873.8,
           "top5": [
             {
               "start": 3838.344,
@@ -2306,7 +2306,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 973.7,
+          "latency_ms": 1364.4,
           "top5": [
             {
               "start": 3035.56,
@@ -2337,7 +2337,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 2,
-          "latency_ms": 930.5,
+          "latency_ms": 1256.1,
           "top5": [
             {
               "start": 3838.344,
@@ -2383,7 +2383,7 @@
       "setups": {
         "dense": {
           "rank": 3,
-          "latency_ms": 214.0,
+          "latency_ms": 914.7,
           "top5": [
             {
               "start": 4465.16,
@@ -2414,12 +2414,12 @@
         },
         "sparse": {
           "rank": 2,
-          "latency_ms": 242.4,
+          "latency_ms": 580.2,
           "top5": [
             {
-              "start": 209.48,
-              "end": 253.84,
-              "text": "review all the code. And if something goes wrong in production, that particular person, the developer, is responsible. They can't pass the blame to AI. Second, if you have strong fundamentals in Pytho"
+              "start": 5907.04,
+              "end": 5950.84,
+              "text": "See? We inserted all those five reviews. And those five reviews and now we are reading it back. Say you want to read all the negative reviews and work on improvements. So, for that you will execute an"
             },
             {
               "start": 4571.76,
@@ -2427,9 +2427,35 @@
               "text": "done with it. If you do something like this, you know, joke.txt, this particular thing, okay? And if you do F.write, etc., okay? Then later on you have to do F.close. And sometimes people forget to cl"
             },
             {
+              "start": 5943.48,
+              "end": 5988.2,
+              "text": "with this database you will say connection.close. This will uh release all the resources associated with that database. And it's a good practice to kind of clean up the things, you know? It's like I'm"
+            },
+            {
+              "start": 209.48,
+              "end": 253.84,
+              "text": "review all the code. And if something goes wrong in production, that particular person, the developer, is responsible. They can't pass the blame to AI. Second, if you have strong fundamentals in Pytho"
+            },
+            {
               "start": 4465.16,
               "end": 4509.04,
               "text": "the output created by LLM and doing further processing on it, then doing it this way, doing it uh by using structured output will be much more beneficial. And as usual, you have the exercise here. Whe"
+            }
+          ]
+        },
+        "hybrid": {
+          "rank": 2,
+          "latency_ms": 556.6,
+          "top5": [
+            {
+              "start": 4465.16,
+              "end": 4509.04,
+              "text": "the output created by LLM and doing further processing on it, then doing it this way, doing it uh by using structured output will be much more beneficial. And as usual, you have the exercise here. Whe"
+            },
+            {
+              "start": 4571.76,
+              "end": 4615.04,
+              "text": "done with it. If you do something like this, you know, joke.txt, this particular thing, okay? And if you do F.write, etc., okay? Then later on you have to do F.close. And sometimes people forget to cl"
             },
             {
               "start": 5907.04,
@@ -2440,43 +2466,17 @@
               "start": 5943.48,
               "end": 5988.2,
               "text": "with this database you will say connection.close. This will uh release all the resources associated with that database. And it's a good practice to kind of clean up the things, you know? It's like I'm"
-            }
-          ]
-        },
-        "hybrid": {
-          "rank": 2,
-          "latency_ms": 247.1,
-          "top5": [
-            {
-              "start": 4465.16,
-              "end": 4509.04,
-              "text": "the output created by LLM and doing further processing on it, then doing it this way, doing it uh by using structured output will be much more beneficial. And as usual, you have the exercise here. Whe"
-            },
-            {
-              "start": 4571.76,
-              "end": 4615.04,
-              "text": "done with it. If you do something like this, you know, joke.txt, this particular thing, okay? And if you do F.write, etc., okay? Then later on you have to do F.close. And sometimes people forget to cl"
-            },
-            {
-              "start": 209.48,
-              "end": 253.84,
-              "text": "review all the code. And if something goes wrong in production, that particular person, the developer, is responsible. They can't pass the blame to AI. Second, if you have strong fundamentals in Pytho"
             },
             {
               "start": 4536.68,
               "end": 4581.28,
               "text": "lines written like that, okay? Slash N means a new line, okay? Here's a joke. Control enter. And when I look at this, see? joke.txt is created. And I can pull that joke here. And as you can see You kn"
-            },
-            {
-              "start": 4501.2,
-              "end": 4544.72,
-              "text": "joke in it, okay? So, you give a name of the file in the open argument and the mode. So, here I am using the right mode, okay? If you are using read mode, then it is R. And then you will say as F. So,"
             }
           ]
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 624.1,
+          "latency_ms": 976.7,
           "top5": [
             {
               "start": 4571.76,
@@ -2489,6 +2489,11 @@
               "text": "lines written like that, okay? Slash N means a new line, okay? Here's a joke. Control enter. And when I look at this, see? joke.txt is created. And I can pull that joke here. And as you can see You kn"
             },
             {
+              "start": 5943.48,
+              "end": 5988.2,
+              "text": "with this database you will say connection.close. This will uh release all the resources associated with that database. And it's a good practice to kind of clean up the things, you know? It's like I'm"
+            },
+            {
               "start": 4501.2,
               "end": 4544.72,
               "text": "joke in it, okay? So, you give a name of the file in the open argument and the mode. So, here I am using the right mode, okay? If you are using read mode, then it is R. And then you will say as F. So,"
@@ -2497,17 +2502,12 @@
               "start": 4465.16,
               "end": 4509.04,
               "text": "the output created by LLM and doing further processing on it, then doing it this way, doing it uh by using structured output will be much more beneficial. And as usual, you have the exercise here. Whe"
-            },
-            {
-              "start": 5943.48,
-              "end": 5988.2,
-              "text": "with this database you will say connection.close. This will uh release all the resources associated with that database. And it's a good practice to kind of clean up the things, you know? It's like I'm"
             }
           ]
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 691.1,
+          "latency_ms": 1048.3,
           "top5": [
             {
               "start": 4571.76,
@@ -2557,7 +2557,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 309.1,
+          "latency_ms": 1110.8,
           "top5": [
             {
               "start": 4990.44,
@@ -2588,7 +2588,7 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 324.4,
+          "latency_ms": 650.9,
           "top5": [
             {
               "start": 4990.44,
@@ -2606,20 +2606,20 @@
               "text": "I love it. But just assume I never worked in Nvidia. Let's not invoke the memories of selling Nvidia back in 2007 at a very less price. Uh anyways, so you have 200 Nvidia stocks, let's assume. Let's h"
             },
             {
-              "start": 2931.36,
-              "end": 2974.96,
-              "text": "to set up your API key. So, here you can just say Gemini API key. And just go to this ai.studio.google.com using your uh Google uh account login, and then you can create an API key. So, just click on "
-            },
-            {
               "start": 5164.76,
               "end": 5207.8,
               "text": "keys. Many times, these data providers require you to pass API key. The platform that we used, okay? Frankfurter, doesn't require you to pass API key, but many most of the platforms will require to pa"
+            },
+            {
+              "start": 2931.36,
+              "end": 2974.96,
+              "text": "to set up your API key. So, here you can just say Gemini API key. And just go to this ai.studio.google.com using your uh Google uh account login, and then you can create an API key. So, just click on "
             }
           ]
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 340.0,
+          "latency_ms": 652.3,
           "top5": [
             {
               "start": 4990.44,
@@ -2632,14 +2632,14 @@
               "text": "r and that will show you all the members. So, here there is this member called JSON. Okay, I'm interested in that. Status code, I am interested in that. So, let's uh first call the JSON method. So, I "
             },
             {
-              "start": 5130.16,
-              "end": 5172.92,
-              "text": "LLM would not be able to figure out the current rate because it has a knowledge cutoff date. It doesn't know about latest information, okay? So, let's try this out. Control enter. Isn't this amazing? "
-            },
-            {
               "start": 7128.68,
               "end": 7171.96,
               "text": "it will take the reviews from the front end, it will run the for loop, and it will say request.post API URL. What is API URL? Well, this 1270018000 analyze, okay? And it analyzed it. And you got all t"
+            },
+            {
+              "start": 5130.16,
+              "end": 5172.92,
+              "text": "LLM would not be able to figure out the current rate because it has a knowledge cutoff date. It doesn't know about latest information, okay? So, let's try this out. Control enter. Isn't this amazing? "
             },
             {
               "start": 3001.4,
@@ -2650,7 +2650,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 752.0,
+          "latency_ms": 1055.7,
           "top5": [
             {
               "start": 4990.44,
@@ -2668,20 +2668,20 @@
               "text": "LLM would not be able to figure out the current rate because it has a knowledge cutoff date. It doesn't know about latest information, okay? So, let's try this out. Control enter. Isn't this amazing? "
             },
             {
+              "start": 4887.84,
+              "end": 4932.12,
+              "text": "request. Just do pip install request and once the module is installed, you can import request here and then specify your URL and you will say request.get. Okay. So, the the response that you got, okay"
+            },
+            {
               "start": 3770.72,
               "end": 3813.24,
               "text": "contains this detail, invalid literal for int with base 10 20. Now, why does it matter when you are building LLM apps? Well, we had this generate recipe function, correct? But, when I'm running this f"
-            },
-            {
-              "start": 7128.68,
-              "end": 7171.96,
-              "text": "it will take the reviews from the front end, it will run the for loop, and it will say request.post API URL. What is API URL? Well, this 1270018000 analyze, okay? And it analyzed it. And you got all t"
             }
           ]
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 764.9,
+          "latency_ms": 1036.0,
           "top5": [
             {
               "start": 4990.44,
@@ -2727,7 +2727,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 691.9,
+          "latency_ms": 1034.6,
           "top5": [
             {
               "start": 3662.48,
@@ -2758,7 +2758,7 @@
         },
         "sparse": {
           "rank": 2,
-          "latency_ms": 719.6,
+          "latency_ms": 1036.2,
           "top5": [
             {
               "start": 3556.04,
@@ -2771,35 +2771,30 @@
               "text": "array, and if I index to the 10th element, I will get index error. Let's say, if I try to convert this number to integer, it works. But, if I have something like this, it's going to again throw this e"
             },
             {
-              "start": 3699.24,
-              "end": 3743.96,
-              "text": "instruction, okay, any instruction in try block throws zero division error, then program will not crash. It will come here, and here you can do whatever handling you want to do. Right now, I will just"
-            },
-            {
-              "start": 564.36,
-              "end": 607.92,
-              "text": "billion is my profit. And if you want to calculate the profit margin, it's a simple math. Margin will be profit divided by revenue. Okay? so if you do margin, see? And pause the video and tell me what"
+              "start": 1327.8,
+              "end": 1372.52,
+              "text": "on. That would be nice, right? So, that is something that you can do using something called dictionary. Dictionary is like a hash map, if you have done Java programming. Hash map, okay? A And And the "
             },
             {
               "start": 6150.32,
               "end": 6194.56,
               "text": "So, this is what we have. Now, we are going to use something called a virtual environment for this project. Why is virtual environment important? Let me explain by drawing this diagram. So, let's say "
+            },
+            {
+              "start": 1743.76,
+              "end": 1788.64,
+              "text": "get individual components of RGB, you can do something like this. R {comma} G {comma} B is equal to purple. And when you print R, see, 128. When you print G, it is zero. When you print blue, it is 128"
             }
           ]
         },
         "hybrid": {
           "rank": 2,
-          "latency_ms": 728.9,
+          "latency_ms": 1036.4,
           "top5": [
             {
               "start": 3556.04,
               "end": 3600.2,
               "text": "important? Because when you're calling LLM in production, you can always get errors, and you need to know how to handle them. Here I have the code for our revenue-expense scenario, and watch this. Rev"
-            },
-            {
-              "start": 3699.24,
-              "end": 3743.96,
-              "text": "instruction, okay, any instruction in try block throws zero division error, then program will not crash. It will come here, and here you can do whatever handling you want to do. Right now, I will just"
             },
             {
               "start": 3662.48,
@@ -2812,6 +2807,11 @@
               "text": "array, and if I index to the 10th element, I will get index error. Let's say, if I try to convert this number to integer, it works. But, if I have something like this, it's going to again throw this e"
             },
             {
+              "start": 3699.24,
+              "end": 3743.96,
+              "text": "instruction, okay, any instruction in try block throws zero division error, then program will not crash. It will come here, and here you can do whatever handling you want to do. Right now, I will just"
+            },
+            {
               "start": 1570.92,
               "end": 1615.24,
               "text": "negative. So you can add a check to ignore the revenue, okay? So see, when we write code, we meaning when humans write code, when AI writes code, there will always be bugs, okay? Bugs is the constant "
@@ -2820,7 +2820,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1125.2,
+          "latency_ms": 1456.2,
           "top5": [
             {
               "start": 3662.48,
@@ -2851,7 +2851,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 1342.8,
+          "latency_ms": 1557.8,
           "top5": [
             {
               "start": 3662.48,
@@ -2897,7 +2897,7 @@
       "setups": {
         "dense": {
           "rank": 2,
-          "latency_ms": 1070.4,
+          "latency_ms": 1763.5,
           "top5": [
             {
               "start": 492.319,
@@ -2928,12 +2928,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 1095.2,
+          "latency_ms": 1407.8,
           "top5": []
         },
         "hybrid": {
           "rank": 2,
-          "latency_ms": 1101.2,
+          "latency_ms": 2103.5,
           "top5": [
             {
               "start": 492.319,
@@ -2964,7 +2964,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1705.4,
+          "latency_ms": 2707.8,
           "top5": [
             {
               "start": 423.36,
@@ -2995,7 +2995,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 2,
-          "latency_ms": 1544.8,
+          "latency_ms": 2547.2,
           "top5": [
             {
               "start": 215.12,
@@ -3041,7 +3041,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 397.0,
+          "latency_ms": 742.5,
           "top5": [
             {
               "start": 282.479,
@@ -3072,7 +3072,7 @@
         },
         "sparse": {
           "rank": 6,
-          "latency_ms": 426.0,
+          "latency_ms": 739.5,
           "top5": [
             {
               "start": 2849.52,
@@ -3103,7 +3103,7 @@
         },
         "hybrid": {
           "rank": 2,
-          "latency_ms": 435.9,
+          "latency_ms": 741.6,
           "top5": [
             {
               "start": 2849.52,
@@ -3134,7 +3134,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1325.9,
+          "latency_ms": 1689.5,
           "top5": [
             {
               "start": 282.479,
@@ -3165,7 +3165,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 5,
-          "latency_ms": 901.5,
+          "latency_ms": 1115.8,
           "top5": [
             {
               "start": 2849.52,
@@ -3215,7 +3215,7 @@
       "setups": {
         "dense": {
           "rank": 2,
-          "latency_ms": 339.8,
+          "latency_ms": 1065.4,
           "top5": [
             {
               "start": 2181.839,
@@ -3246,12 +3246,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 357.1,
+          "latency_ms": 676.9,
           "top5": []
         },
         "hybrid": {
           "rank": 2,
-          "latency_ms": 369.5,
+          "latency_ms": 771.2,
           "top5": [
             {
               "start": 2181.839,
@@ -3282,7 +3282,7 @@
         },
         "hybrid + rerank": {
           "rank": 2,
-          "latency_ms": 1191.8,
+          "latency_ms": 1593.6,
           "top5": [
             {
               "start": 2285.2,
@@ -3313,7 +3313,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 6,
-          "latency_ms": 1247.5,
+          "latency_ms": 1649.2,
           "top5": [
             {
               "start": 1797.6,
@@ -3359,7 +3359,7 @@
       "setups": {
         "dense": {
           "rank": 2,
-          "latency_ms": 510.8,
+          "latency_ms": 846.3,
           "top5": [
             {
               "start": 845.36,
@@ -3390,12 +3390,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 538.2,
+          "latency_ms": 848.7,
           "top5": []
         },
         "hybrid": {
           "rank": 2,
-          "latency_ms": 549.5,
+          "latency_ms": 1025.6,
           "top5": [
             {
               "start": 845.36,
@@ -3426,7 +3426,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1039.9,
+          "latency_ms": 1516.0,
           "top5": [
             {
               "start": 880.639,
@@ -3457,7 +3457,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 1397.1,
+          "latency_ms": 1873.2,
           "top5": [
             {
               "start": 880.639,
@@ -3519,7 +3519,7 @@
       "setups": {
         "dense": {
           "rank": 11,
-          "latency_ms": 251.5,
+          "latency_ms": 596.9,
           "top5": [
             {
               "start": 666.959,
@@ -3550,12 +3550,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 273.9,
+          "latency_ms": 679.8,
           "top5": []
         },
         "hybrid": {
           "rank": 11,
-          "latency_ms": 286.5,
+          "latency_ms": 597.1,
           "top5": [
             {
               "start": 666.959,
@@ -3586,7 +3586,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 939.3,
+          "latency_ms": 1250.0,
           "top5": [
             {
               "start": 1053.2,
@@ -3617,7 +3617,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 16,
-          "latency_ms": 1167.3,
+          "latency_ms": 1478.0,
           "top5": [
             {
               "start": 2814.319,
@@ -3683,7 +3683,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 523.1,
+          "latency_ms": 864.3,
           "top5": [
             {
               "start": 2849.52,
@@ -3714,12 +3714,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 535.9,
+          "latency_ms": 1020.6,
           "top5": []
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 555.2,
+          "latency_ms": 865.3,
           "top5": [
             {
               "start": 2849.52,
@@ -3750,7 +3750,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1160.3,
+          "latency_ms": 1470.3,
           "top5": [
             {
               "start": 2249.52,
@@ -3781,7 +3781,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 1147.6,
+          "latency_ms": 1457.7,
           "top5": [
             {
               "start": 2849.52,
@@ -3843,7 +3843,7 @@
       "setups": {
         "dense": {
           "rank": 2,
-          "latency_ms": 1764.6,
+          "latency_ms": 2151.6,
           "top5": [
             {
               "start": 282.479,
@@ -3874,12 +3874,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 1780.9,
+          "latency_ms": 2096.7,
           "top5": []
         },
         "hybrid": {
           "rank": 2,
-          "latency_ms": 1798.2,
+          "latency_ms": 2140.4,
           "top5": [
             {
               "start": 282.479,
@@ -3910,7 +3910,7 @@
         },
         "hybrid + rerank": {
           "rank": 3,
-          "latency_ms": 3199.8,
+          "latency_ms": 3541.9,
           "top5": [
             {
               "start": 2285.2,
@@ -3941,7 +3941,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 4,
-          "latency_ms": 2893.7,
+          "latency_ms": 3235.9,
           "top5": [
             {
               "start": 1512.48,
@@ -3991,7 +3991,7 @@
       "setups": {
         "dense": {
           "rank": 4,
-          "latency_ms": 865.3,
+          "latency_ms": 1209.9,
           "top5": [
             {
               "start": 246.4,
@@ -4022,12 +4022,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 881.8,
+          "latency_ms": 1205.4,
           "top5": []
         },
         "hybrid": {
           "rank": 4,
-          "latency_ms": 898.1,
+          "latency_ms": 1211.0,
           "top5": [
             {
               "start": 246.4,
@@ -4058,7 +4058,7 @@
         },
         "hybrid + rerank": {
           "rank": 5,
-          "latency_ms": 1950.0,
+          "latency_ms": 2262.9,
           "top5": [
             {
               "start": 246.4,
@@ -4089,7 +4089,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 5,
-          "latency_ms": 1930.4,
+          "latency_ms": 2243.3,
           "top5": [
             {
               "start": 490.639,
@@ -4135,7 +4135,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 515.4,
+          "latency_ms": 861.2,
           "top5": [
             {
               "start": 351.6,
@@ -4166,7 +4166,7 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 541.2,
+          "latency_ms": 857.0,
           "top5": [
             {
               "start": 2201.119,
@@ -4187,7 +4187,7 @@
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 550.9,
+          "latency_ms": 862.5,
           "top5": [
             {
               "start": 351.6,
@@ -4210,15 +4210,15 @@
               "text": "प्लस 300 हो गया। प्लस a ऑफ़ हाई जो कि हाई टू पे आ चुका होगा। अब ठीक है? अभी आपके प्रोग्राम की स्थिति क्या है? आपका लो = 1 हो चुका है। हाई = 2 हो चुका है। और सम = 500 हो चुका है। किसके बाद? इस स्टेटमेंट"
             },
             {
-              "start": 282.639,
-              "end": 326.32,
-              "text": "आइडेंटिफाई पैटर्न। पहला स्टेप होता है आइडेंटिफाई पैटर्न। मतलब कि क्या ये स्लाइडिंग का क्वेश्चन है कि नहीं? तो ये काम हम लोग ऑलरेडी कर चुके हैं। वेरी गुड। दूसरा स्टेप होता है विंडो टाइप। विंडो टाइप फाइ"
+              "start": 2163.839,
+              "end": 2208.32,
+              "text": "भी आगे बढ़ गया। उसका कोई दिक्कत नहीं है। लो माइनस वन हट गया। हाई प्लस प्लस आती है तो हाई इक्वल टू 4 हो गया। हो सकता है ना? वाइल में हम लोग क्या चेक किए थे कि वाइल हाई < n तो हाई जब चेक हुआ था तो हाई थ"
             }
           ]
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1804.4,
+          "latency_ms": 1701.8,
           "top5": [
             {
               "start": 351.6,
@@ -4249,7 +4249,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 1096.3,
+          "latency_ms": 1680.6,
           "top5": [
             {
               "start": 351.6,
@@ -4295,7 +4295,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 507.5,
+          "latency_ms": 1204.7,
           "top5": [
             {
               "start": 630.0,
@@ -4326,7 +4326,7 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 524.9,
+          "latency_ms": 852.1,
           "top5": [
             {
               "start": 630.0,
@@ -4357,7 +4357,7 @@
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 547.2,
+          "latency_ms": 855.9,
           "top5": [
             {
               "start": 630.0,
@@ -4388,7 +4388,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1270.5,
+          "latency_ms": 1531.1,
           "top5": [
             {
               "start": 630.0,
@@ -4396,14 +4396,14 @@
               "text": "आपको हिंदी में क्या होता है क्वेश्चन? हिंदी में क्या क्वेश्चन आपको बोलने की कोशिश कर रहा है? एरे में सब एरे होता है। ठीक है? सब एरे क्या होता है? कि अगर एक एरे है ना उसका कोई भी कंटीन्यूअस पार्ट उसका "
             },
             {
-              "start": 102.159,
-              "end": 146.48,
-              "text": "कैसे है? क्यों लगता है? क्या करके लगाना है? कैसे लगाना है? आपको क्या करना है? आपको एक एरे दिया हुआ है। आपको क्या करना है? मैक्सिमम सम ऑफ एनी सब एरे एनी सब एरे सब सीक्वेंस नहीं सब एरे ऑफ साइज के साइज क"
-            },
-            {
               "start": 1016.24,
               "end": 1059.84,
               "text": "हैं तभी तो 700 आया हम लोग अरे यार बार-बार हम लोग इसका क्या करने का कोशिश कर रहे हैं हम लोग इसका सम निकालने का कोशिश कर रहे हैं तभी तो मैक्सिमम सम फाइंड करेंगे तो इसका इंफॉर्मेशन क्या हुआ उस विंडो का स"
+            },
+            {
+              "start": 102.159,
+              "end": 146.48,
+              "text": "कैसे है? क्यों लगता है? क्या करके लगाना है? कैसे लगाना है? आपको क्या करना है? आपको एक एरे दिया हुआ है। आपको क्या करना है? मैक्सिमम सम ऑफ एनी सब एरे एनी सब एरे सब सीक्वेंस नहीं सब एरे ऑफ साइज के साइज क"
             },
             {
               "start": 2553.119,
@@ -4419,7 +4419,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 915.3,
+          "latency_ms": 1231.6,
           "top5": [
             {
               "start": 630.0,
@@ -4473,7 +4473,7 @@
       "setups": {
         "dense": {
           "rank": 16,
-          "latency_ms": 286.3,
+          "latency_ms": 722.8,
           "top5": [
             {
               "start": 317.919,
@@ -4504,12 +4504,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 307.0,
+          "latency_ms": 625.0,
           "top5": []
         },
         "hybrid": {
           "rank": 16,
-          "latency_ms": 328.4,
+          "latency_ms": 630.0,
           "top5": [
             {
               "start": 317.919,
@@ -4539,8 +4539,8 @@
           ]
         },
         "hybrid + rerank": {
-          "rank": 7,
-          "latency_ms": 1065.6,
+          "rank": 8,
+          "latency_ms": 1454.5,
           "top5": [
             {
               "start": 317.919,
@@ -4571,7 +4571,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 7,
-          "latency_ms": 754.1,
+          "latency_ms": 1235.2,
           "top5": [
             {
               "start": 2022.72,
@@ -4621,7 +4621,7 @@
       "setups": {
         "dense": {
           "rank": 6,
-          "latency_ms": 286.3,
+          "latency_ms": 839.0,
           "top5": [
             {
               "start": 4025.28,
@@ -4652,12 +4652,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 307.6,
+          "latency_ms": 625.9,
           "top5": []
         },
         "hybrid": {
           "rank": 6,
-          "latency_ms": 323.7,
+          "latency_ms": 958.6,
           "top5": [
             {
               "start": 4025.28,
@@ -4688,7 +4688,7 @@
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 966.0,
+          "latency_ms": 1600.9,
           "top5": [
             {
               "start": 1815.679,
@@ -4719,7 +4719,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 735.7,
+          "latency_ms": 1370.6,
           "top5": [
             {
               "start": 1815.679,
@@ -4765,7 +4765,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 1017.7,
+          "latency_ms": 1362.1,
           "top5": [
             {
               "start": 3464.16,
@@ -4796,7 +4796,7 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 1038.1,
+          "latency_ms": 1544.1,
           "top5": [
             {
               "start": 2201.119,
@@ -4817,7 +4817,7 @@
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 1061.5,
+          "latency_ms": 1363.5,
           "top5": [
             {
               "start": 3464.16,
@@ -4840,15 +4840,15 @@
               "text": "आएगा इनफिनिटी से तो अच्छा ही होगा तो उसको आप ले लेंगे। सिमिलर काम जब आपको मैक्सिमम करना होता है तो आप ये करते हैं ना आप ये करते हैं आंसर रेस। तो कोई भी चीज़ आया 10 आया तो 10 कुछ भी हो तो माइनस इनफिनिटी"
             },
             {
-              "start": 3429.52,
-              "end": 3474.0,
-              "text": "ये भी लिखा हुआ है कि अगर मान लो कोई भी ऐसा सवेरे नहीं है जिसका सम ग्रेटर दैन इक्वल टारगेट। ये भी हो सकता है ना कि आपका टारगेट 1 लाख हो। आपका आपका कोई आपका कोई आदमी काम ना कर पा रहा है। आप पूरा कॉलेज क"
+              "start": 2163.839,
+              "end": 2208.32,
+              "text": "भी आगे बढ़ गया। उसका कोई दिक्कत नहीं है। लो माइनस वन हट गया। हाई प्लस प्लस आती है तो हाई इक्वल टू 4 हो गया। हो सकता है ना? वाइल में हम लोग क्या चेक किए थे कि वाइल हाई < n तो हाई जब चेक हुआ था तो हाई थ"
             }
           ]
         },
         "hybrid + rerank": {
           "rank": 1,
-          "latency_ms": 1917.2,
+          "latency_ms": 2206.9,
           "top5": [
             {
               "start": 3464.16,
@@ -4879,7 +4879,7 @@
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 1432.8,
+          "latency_ms": 2389.1,
           "top5": [
             {
               "start": 3464.16,
@@ -4925,7 +4925,7 @@
       "setups": {
         "dense": {
           "rank": 1,
-          "latency_ms": 1505.4,
+          "latency_ms": 2203.6,
           "top5": [
             {
               "start": 2900.56,
@@ -4956,7 +4956,7 @@
         },
         "sparse": {
           "rank": 1,
-          "latency_ms": 1523.1,
+          "latency_ms": 1848.6,
           "top5": [
             {
               "start": 2900.56,
@@ -4987,7 +4987,7 @@
         },
         "hybrid": {
           "rank": 1,
-          "latency_ms": 1539.9,
+          "latency_ms": 1852.2,
           "top5": [
             {
               "start": 2900.56,
@@ -5000,14 +5000,14 @@
               "text": "चलेगा फॉर एग्जांपल छह आदमी हायर हो गया हो सकता है ये काम छह आदमी का ना हो सकता है ये काम चार में भी हो सकता हो तीन में भी हो सकता हो पता कैसे चलेगा जब आप आदमी को फायर करेंगे तभी तो पता चलेगा Amazon क्"
             },
             {
-              "start": 2935.76,
-              "end": 2980.0,
-              "text": "होने लगा। जैसे ही या छह आदमी को हायर किया ना तो अब काम होने लगा। वेरी गुड। तो Amazon एक काम कर सकती थी कि बोलती कि हमको काम कराने के लिए छह आदमी का जरूरत है। हमको काम कराने के लिए सिक्स लोगों की जरूरत"
-            },
-            {
               "start": 3042.4,
               "end": 3086.96,
               "text": "तुम भी निकलो। तुम निकलो। अब चार में हो रहा है काम। अब चार में हो रहा है काम। वेरी गुड। Amazon को लगेगा अच्छा। एक काम करो तुम भी निकलो। अब तीन में होने लगा काम। अभी भी काम हो रहा है। अभी भी काम हो रहा "
+            },
+            {
+              "start": 2935.76,
+              "end": 2980.0,
+              "text": "होने लगा। जैसे ही या छह आदमी को हायर किया ना तो अब काम होने लगा। वेरी गुड। तो Amazon एक काम कर सकती थी कि बोलती कि हमको काम कराने के लिए छह आदमी का जरूरत है। हमको काम कराने के लिए सिक्स लोगों की जरूरत"
             },
             {
               "start": 3077.28,
@@ -5017,14 +5017,9 @@
           ]
         },
         "hybrid + rerank": {
-          "rank": 1,
-          "latency_ms": 2172.6,
+          "rank": 2,
+          "latency_ms": 2677.8,
           "top5": [
-            {
-              "start": 3007.2,
-              "end": 3051.52,
-              "text": "चलेगा फॉर एग्जांपल छह आदमी हायर हो गया हो सकता है ये काम छह आदमी का ना हो सकता है ये काम चार में भी हो सकता हो तीन में भी हो सकता हो पता कैसे चलेगा जब आप आदमी को फायर करेंगे तभी तो पता चलेगा Amazon क्"
-            },
             {
               "start": 3392.24,
               "end": 3436.0,
@@ -5036,20 +5031,25 @@
               "text": "होने लगा। जैसे ही या छह आदमी को हायर किया ना तो अब काम होने लगा। वेरी गुड। तो Amazon एक काम कर सकती थी कि बोलती कि हमको काम कराने के लिए छह आदमी का जरूरत है। हमको काम कराने के लिए सिक्स लोगों की जरूरत"
             },
             {
+              "start": 3007.2,
+              "end": 3051.52,
+              "text": "चलेगा फॉर एग्जांपल छह आदमी हायर हो गया हो सकता है ये काम छह आदमी का ना हो सकता है ये काम चार में भी हो सकता हो तीन में भी हो सकता हो पता कैसे चलेगा जब आप आदमी को फायर करेंगे तभी तो पता चलेगा Amazon क्"
+            },
+            {
               "start": 2900.56,
               "end": 2943.68,
               "text": "बता दें। कंपनी है Amazon। अब Amazon को काम करवाना है। Amazon क्या करती है? आप सुने होंगे अभी दो-ती दिन पहले Amazon में फायरिंग हुआ। फायरिंग क्यों हुआ? फायरिंग इसलिए हुआ। Amazon को काम करवाना है। तो Am"
             },
             {
-              "start": 3077.28,
-              "end": 3120.559,
-              "text": "आदमी हायर किया काम नहीं हुआ। एक और हायर किया। अभी भी काम नहीं हो रहा है। एक और आदमी हायर कर लिया। अब काम होने लगा। अब अब Amazon एकदम कंफर्टेबल हो के बैठ गया। अब Amazon कंफर्टेबल हो के बैठ गया। अभी कित"
+              "start": 3356.4,
+              "end": 3399.68,
+              "text": "से बड़ा हां है। आपका विंडो कहां है? कितना आदमी हायर है अभी? खाली ये हायर है। खाली ये हायर है। वन वन तो ऑलरेडी लिखा हुआ है। ठीक है? कोई बात नहीं। वन पहले भी था। अभी भी है। अब काम होने लगा। फायर कर दो। फ"
             }
           ]
         },
         "hybrid + Cloudflare rerank": {
           "rank": 1,
-          "latency_ms": 1917.8,
+          "latency_ms": 2336.9,
           "top5": [
             {
               "start": 2935.76,
@@ -5095,7 +5095,7 @@
       "setups": {
         "dense": {
           "rank": null,
-          "latency_ms": 1246.4,
+          "latency_ms": 1852.4,
           "top5": [
             {
               "start": 1674.399,
@@ -5126,12 +5126,12 @@
         },
         "sparse": {
           "rank": null,
-          "latency_ms": 1265.5,
+          "latency_ms": 1585.2,
           "top5": []
         },
         "hybrid": {
           "rank": null,
-          "latency_ms": 1284.2,
+          "latency_ms": 1808.2,
           "top5": [
             {
               "start": 1674.399,
@@ -5162,7 +5162,7 @@
         },
         "hybrid + rerank": {
           "rank": null,
-          "latency_ms": 1947.1,
+          "latency_ms": 3423.5,
           "top5": [
             {
               "start": 1674.399,
@@ -5185,15 +5185,15 @@
               "text": "क्या है? इनफार्मेशन क्या है विंडो का? सम। शुरू में आपके पास कितना है? मतलब कितना सम है या तो कितना आदमी है या तो कितना चीज? ज़ीरो है। कुछ नहीं है। नील बेटा सनार किसी को हायर नहीं किया है। ठीक है? चलिए "
             },
             {
-              "start": 2163.839,
-              "end": 2208.32,
-              "text": "भी आगे बढ़ गया। उसका कोई दिक्कत नहीं है। लो माइनस वन हट गया। हाई प्लस प्लस आती है तो हाई इक्वल टू 4 हो गया। हो सकता है ना? वाइल में हम लोग क्या चेक किए थे कि वाइल हाई < n तो हाई जब चेक हुआ था तो हाई थ"
+              "start": 836.48,
+              "end": 881.04,
+              "text": "लोग क्या कर रहे है? पीछे वाले एक आदमी को निकाल दे रहे हैं। आगे वाले एक आदमी को ले ले रहे हैं। तो वो सब एरे का साइज मेंटेन रह रहा है। मेंटेन रह रहा है ना? क्योंकि आपको क्वेश्चन में क्या बोला गया है? K "
             }
           ]
         },
         "hybrid + Cloudflare rerank": {
           "rank": null,
-          "latency_ms": 1662.2,
+          "latency_ms": 2431.7,
           "top5": [
             {
               "start": 3638.079,

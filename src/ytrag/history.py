@@ -16,6 +16,8 @@ from qdrant_client.models import (
     PointStruct,
 )
 
+from ytrag.store import ensure_indexes
+
 COLLECTION = "ytrag_history"
 INDEXES = {
     "session_id": PayloadSchemaType.KEYWORD,
@@ -50,11 +52,9 @@ class HistoryStore:
         self._client = client
 
     def ensure_collection(self) -> None:
-        if self._client.collection_exists(COLLECTION):
-            return
-        self._client.create_collection(COLLECTION, vectors_config={})
-        for name, schema in INDEXES.items():
-            self._client.create_payload_index(COLLECTION, field_name=name, field_schema=schema)
+        if not self._client.collection_exists(COLLECTION):
+            self._client.create_collection(COLLECTION, vectors_config={})
+        ensure_indexes(self._client, COLLECTION, INDEXES)
 
     def add(self, session_id: str, video_id: str, question: str, answer: dict[str, object]) -> None:
         payload = {

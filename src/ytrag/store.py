@@ -2,7 +2,7 @@
 
 import threading
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -30,6 +30,7 @@ from ytrag.config import Settings
 from ytrag.models import Chunk, Line, VideoInfo
 
 COLLECTION = "ytrag_chunks"
+INDEXES = {"video_id": PayloadSchemaType.KEYWORD}
 LOCAL_PATH = "./qdrant_data"
 UPSERT_BATCH = 64
 SCROLL_PAGE = 256
@@ -79,6 +80,19 @@ def open_client(settings: Settings) -> QdrantClient:
                 "Stop the server first."
             ) from None
         raise
+
+
+def ensure_indexes(
+    client: QdrantClient, collection: str, indexes: Mapping[str, PayloadSchemaType]
+) -> None:
+    """Create the payload indexes the collection lacks. Qdrant Cloud refuses a filter without one.
+
+    Checked even for an existing collection: a lost connection can leave one with no indexes.
+    """
+    existing = client.get_collection(collection).payload_schema
+    for name, schema in indexes.items():
+        if name not in existing:
+            client.create_payload_index(collection, field_name=name, field_schema=schema)
 
 
 def point_id(video_id: str, chunk_idx: int) -> str:
@@ -170,16 +184,13 @@ class ChunkStore:
         self._client = client
 
     def ensure_collection(self) -> None:
-        if self._client.collection_exists(COLLECTION):
-            return
-        self._client.create_collection(
-            COLLECTION,
-            vectors_config={"dense": VectorParams(size=EMBED_DIM, distance=Distance.COSINE)},
-            sparse_vectors_config={"sparse": SparseVectorParams(modifier=Modifier.IDF)},
-        )
-        self._client.create_payload_index(
-            COLLECTION, field_name="video_id", field_schema=PayloadSchemaType.KEYWORD
-        )
+        if not self._client.collection_exists(COLLECTION):
+            self._client.create_collection(
+                COLLECTION,
+                vectors_config={"dense": VectorParams(size=EMBED_DIM, distance=Distance.COSINE)},
+                sparse_vectors_config={"sparse": SparseVectorParams(modifier=Modifier.IDF)},
+            )
+        ensure_indexes(self._client, COLLECTION, INDEXES)
 
     def stored_video(self, video_id: str) -> StoredVideo | None:
         """What a video's chunks were stored with, or None if it has none or only some of them."""
