@@ -31,7 +31,7 @@ def site() -> Iterator[TestClient]:
 
 def test_the_front_page_comes_with_the_policy(site: TestClient) -> None:
     page = site.get("/")
-    assert (page.status_code, page.text) == (200, Path("frontend/index.html").read_text("utf-8"))
+    assert (page.status_code, page.content) == (200, (FRONTEND / "index.html").read_bytes())
     policy = dict(
         rule.split(" ", 1) for rule in page.headers["Content-Security-Policy"].split("; ")
     )

@@ -95,6 +95,10 @@ export function cacheChip({ cache, similarity }) {
   return "cache · miss";
 }
 
+export function chunksText(count) {
+  return count === 1 ? "1 chunk" : `${count} chunks`;
+}
+
 /** What was really done for this answer. */
 export function pipelineRows(answer) {
   const rows = [];
@@ -106,7 +110,7 @@ export function pipelineRows(answer) {
     // Answers saved before `retrieval` existed are a miss without it, and skip these rows.
     rows.push({
       label: "Hybrid search · keywords + meaning",
-      value: `${retrieval.candidates} chunks`,
+      value: chunksText(retrieval.candidates),
     });
     if (retrieval.reranked_by === "jina") {
       rows.push({ label: "Reranked · Jina", value: `top ${retrieval.kept}` });

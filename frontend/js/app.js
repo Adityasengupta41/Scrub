@@ -2,7 +2,7 @@ import { showAnswer, showEmpty, showProblem } from "./answer.js";
 import * as api from "./api.js";
 import { button, el } from "./dom.js";
 import { History } from "./history.js";
-import { LANGUAGES, clock, questionLength, videoIdFrom } from "./logic.js";
+import { LANGUAGES, chunksText, clock, questionLength, videoIdFrom } from "./logic.js";
 import { Player } from "./player.js";
 import { recall, remember } from "./storage.js";
 import { Timeline } from "./timeline.js";
@@ -119,10 +119,10 @@ function showReady(ready) {
   const fetched = source === "uploaded" ? "transcript pasted" : "transcript fetched";
   $("#ready-label").textContent = length ? `Ready · ${length}` : "Ready";
   $("#ready-title").textContent = title;
-  $("#ready-details").textContent = [length, fetched, chunks && `${chunks} chunks embedded`]
+  $("#ready-details").textContent = [length, fetched, chunks && `${chunksText(chunks)} embedded`]
     .filter(Boolean)
     .join(" · ");
-  setBadge("ready", chunks ? `${chunks} chunks indexed` : "indexed");
+  setBadge("ready", chunks ? `${chunksText(chunks)} indexed` : "indexed");
   show("ready");
 }
 
